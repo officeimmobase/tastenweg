@@ -123,19 +123,37 @@ button.primary{background:var(--brass);color:var(--on-brass);border-color:var(--
 .panel h3{font:700 .8125rem var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
 .panel p{margin:0;color:var(--muted);font-size:.9375rem;max-width:65ch}
 .checks{display:flex;flex-wrap:wrap;gap:0 18px}
+.grps{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+.setgrp{background:var(--sheet);border:1px solid var(--line);border-radius:8px}
+.setgrp>summary{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 14px;cursor:pointer;list-style:none;border-radius:8px}
+.setgrp>summary::-webkit-details-marker{display:none}
+.setgrp>summary::after{content:"";flex:none;width:8px;height:8px;margin:-4px 3px 0 0;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.setgrp[open]>summary::after{margin-top:4px;transform:rotate(225deg)}
+.panel .setgrp h3{flex:none;margin:0;font-size:1.0625rem;letter-spacing:0;text-transform:none;color:var(--ink)}
+.grp-state{flex:1 1 auto;min-width:0;text-align:right;color:var(--muted);font-size:.875rem;line-height:1.3}
+.grp-state.err{color:var(--bad)}
+.grp-in{display:grid;gap:8px;padding:4px 14px 14px;grid-template-columns:minmax(0,1fr)}
+.grp-in section+section{border-top:1px solid var(--line);margin-top:8px;padding-top:14px}
+.panel h4{font:700 .9375rem var(--body);margin:0 0 4px}
+.setsub>summary{min-height:44px;line-height:44px;cursor:pointer;font-size:.9375rem}
+.setgrp .key-row{margin-top:8px}
+.setgrp .key-row input,.setgrp button:not(.primary),.setgrp select,.setgrp .file-btn{background:var(--paper)}
+.msg:empty{display:none}
+#qrBox{margin-top:10px}
 .chk{display:inline-flex;align-items:center;gap:8px;min-height:44px}
 .chk input{width:20px;height:20px;accent-color:var(--brass)}
-.seqs{display:grid;gap:8px;margin-top:8px}
-.seq{background:var(--sheet);border:1px solid var(--line);border-radius:6px;padding:10px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center}
-.seq b{font-weight:700}
-.seq .notes{grid-column:1;color:var(--muted);font-variant-numeric:tabular-nums}
-.seq .notes.set{color:var(--ink);font-weight:700}
+.seqs{display:grid}
+.seq{border-top:1px solid var(--line);padding:6px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:center;line-height:1.3}
+.seq-group+.seq{border-top:0}
+.seq b{font-weight:700;font-size:.9375rem}
+.seq .notes{grid-column:1;color:var(--muted);font-size:.875rem;font-variant-numeric:tabular-nums}
+.seq .notes.set{color:var(--ink)}
 .seq .acts{grid-column:2;grid-row:1/3;display:flex;gap:6px}
+.seq .acts button{padding:0 10px;font-size:.875rem}
 .seq .msg{grid-column:1/-1;font-size:.875rem}
 .seq .msg.err{color:var(--bad)}
 .seq .msg.ok{color:var(--good)}
-.seq.rec{border-color:var(--brass)}
-@media (max-width:460px){.seq .acts{grid-column:1/-1;grid-row:auto}}
+.seq.rec{box-shadow:-8px 0 0 var(--sheet),-11px 0 0 var(--brass)}
 .view{display:flex;flex-wrap:wrap;gap:6px}
 .view button[aria-pressed="true"]{border-color:var(--brass);box-shadow:inset 0 -3px 0 var(--brass);font-weight:700}
 .zoom{display:flex;align-items:center;gap:8px;min-height:44px;font-size:.9375rem;flex:1 1 220px;min-width:0}
@@ -421,8 +439,21 @@ html.fs .stats dd{font-size:1.125rem}
 <div class="panel" id="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle" hidden>
   <div class="panel-in">
     <div class="panel-head"><h2 id="panelTitle">Einstellungen</h2><button class="primary" id="btnClose" type="button">Schliessen</button></div>
-    <section>
-      <h3>Ansicht</h3>
+    <section id="linkBox" hidden>
+      <h3>Verbindung übernehmen</h3>
+      <form id="linkForm">
+        <p>Tippe den Code ein, der auf dem anderen Gerät beim QR-Code steht.</p>
+        <div class="key-row">
+          <input id="linkCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" aria-label="Code" placeholder="8 Zeichen">
+          <button class="primary" id="btnLink" type="submit">Übernehmen</button>
+        </div>
+      </form>
+      <p class="msg" id="linkMsg" role="status"></p>
+    </section>
+    <div class="grps">
+      <details class="setgrp" id="grpView" open>
+        <summary><h3>Ansicht</h3><span class="grp-state" id="stateView"></span></summary>
+        <div class="grp-in">
       <div class="view" role="group" aria-label="Ansicht">
         <button id="viewBoth" type="button" data-view="both">Noten und Tastatur</button>
         <button id="viewNotes" type="button" data-view="notes">Nur Noten</button>
@@ -436,77 +467,92 @@ html.fs .stats dd{font-size:1.125rem}
         <label class="chk" for="optOct"><input id="optOct" type="checkbox" checked>Oktavzahlen</label>
         <label class="chk" for="optKeys"><input id="optKeys" type="checkbox" checked>Taste zeigen</label>
       </div>
-    </section>
-    <section>
-      <h3>Tonfolgen am Piano</h3>
-      <p>Eine Tastenfolge besteht aus 1 bis 6 Schritten: Töne oder Pedaltritte. Nimm am besten sehr hohe oder sehr tiefe Töne, die in keiner Übung vorkommen. Zwischen zwei Schritten dürfen höchstens 1,5 Sekunden liegen.</p>
-      <div class="seqs" id="seqs"></div>
-    </section>
-    <section>
-      <h3>Aufnahme</h3>
+        </div>
+      </details>
+      <details class="setgrp" id="grpRec">
+        <summary><h3>Aufnahme</h3><span class="grp-state" id="stateRec"></span></summary>
+        <div class="grp-in">
       <label class="zoom" for="optBpm">Tempo<input id="optBpm" type="range" min="40" max="160" step="2" value="80"><output id="bpmVal" for="optBpm">80 BPM</output></label>
       <div class="field-row">
         <label class="field" for="optMeter">Takt<select id="optMeter"><option value="4">4/4</option><option value="3">3/4</option></select></label>
         <label class="field" for="optGrid">Kürzeste Note<select id="optGrid"><option value="2">Achtel</option><option value="1">Sechzehntel</option></select></label>
       </div>
-      <p>Die kürzeste Note bestimmt, wie stark dein Spiel beim Notieren auf den Takt gerundet wird. Achtel ergeben am Anfang das ruhigere Notenbild.</p>
-    </section>
-    <section>
-      <h3>Claude</h3>
-      <p>Für das Fragen-Fenster braucht Tastenweg deinen API-Schlüssel aus der Claude Console. Er bleibt in diesem Browser und wird nur an Claude gesendet.</p>
+      <p>Achtel ergeben ein ruhigeres Notenbild, Sechzehntel ein genaueres.</p>
+        </div>
+      </details>
+      <details class="setgrp" id="grpSeq">
+        <summary><h3>Tonfolgen am Piano</h3><span class="grp-state" id="stateSeq"></span></summary>
+        <div class="grp-in">
+      <p>Steuere die App vom Piano aus: 1 bis 6 Töne oder Pedaltritte, höchstens 1,5 Sekunden auseinander. Am besten eignen sich sehr hohe oder sehr tiefe Töne.</p>
+      <div class="seqs" id="seqs"></div>
+        </div>
+      </details>
+      <details class="setgrp" id="grpClaude">
+        <summary><h3>Claude</h3><span class="grp-state" id="stateClaude"></span></summary>
+        <div class="grp-in">
+      <p>Für das Fragen-Fenster braucht es deinen API-Schlüssel aus der Claude Console. Er bleibt in diesem Browser und wird nur an Claude gesendet.</p>
       <div class="key-row">
         <input id="optKey" type="password" autocomplete="off" spellcheck="false" aria-label="API-Schlüssel" placeholder="sk-ant-…">
         <button class="primary" id="btnKeySave" type="button">Speichern</button>
         <button id="btnKeyTest" type="button">Verbindung prüfen</button>
         <button id="btnKeyDel" type="button">Entfernen</button>
-        <button id="btnKeyQr" type="button">QR-Code fürs Handy</button>
-        <button id="btnKeyScan" type="button">QR-Code scannen</button>
       </div>
       <p class="msg" id="keyMsg" role="status"></p>
       <div class="field-row">
         <label class="field" for="optModel">Modell<select id="optModel"><option value="claude-sonnet-5-5">Sonnet, ausgewogen</option><option value="claude-opus-5-5">Opus, stärker und teurer</option></select></label>
       </div>
-    </section>
-    <section id="linkBox" hidden>
-      <h3>Verbindung übernehmen</h3>
-      <form id="linkForm">
-        <p>Tippe den Code ein, der auf dem anderen Gerät beim QR-Code steht.</p>
-        <div class="key-row">
-          <input id="linkCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" aria-label="Code" placeholder="8 Zeichen">
-          <button class="primary" id="btnLink" type="submit">Übernehmen</button>
+      <p>Den Schlüssel überträgst du per QR-Code unter «Daten und Geräte».</p>
         </div>
-      </form>
-      <p class="msg" id="linkMsg" role="status"></p>
-    </section>
-    <section>
-      <h3>Automatischer Abgleich</h3>
-      <p>Tastenweg speichert Aufnahmen, Gespräche, Bestwerte und Einstellungen in dein privates GitHub-Repository und holt sie von dort auf andere Geräte. API-Schlüssel und Token bleiben in diesem Browser. Der Token braucht nur für dieses eine Repository das Recht «Contents: Read and write». <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Token erstellen</a></p>
-      <div class="key-row">
-        <input id="optRepo" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Privates Repository" placeholder="konto/repository">
-        <input id="optToken" type="password" autocomplete="off" spellcheck="false" aria-label="GitHub-Token" placeholder="github_pat_…">
-        <button class="primary" id="btnSyncOn" type="button">Verbinden</button>
-        <button id="btnSyncNow" type="button">Jetzt abgleichen</button>
-        <button id="btnSyncOff" type="button">Trennen</button>
-        <button id="btnQr" type="button">QR-Code fürs Handy</button>
-        <button id="btnScan" type="button">QR-Code scannen</button>
-      </div>
-      <p class="msg" id="syncMsg" role="status"></p>
-      <div id="qrBox" hidden>
-        <p>Tippe auf dem Handy in den Einstellungen von Tastenweg auf «QR-Code scannen» oder scanne mit der Kamera-App. Gib dort danach diesen Code ein:</p>
-        <p class="qr-code" id="qrCode"></p>
-        <p id="qrKey"></p>
-        <div class="qr-art" id="qrArt"></div>
-      </div>
-    </section>
-    <section>
-      <h3>Sicherung</h3>
-      <p>Die Sicherung enthält Aufnahmen, Gespräche samt angehängten Bildern, Tastenfolgen und Einstellungen. Der API-Schlüssel gehört nicht dazu. Beim Laden kommen die Aufnahmen zu den vorhandenen dazu, die Einstellungen werden ersetzt.</p>
-      <div class="key-row">
-        <button id="btnBackup" type="button">Sicherung speichern</button>
-        <label class="file-btn" for="optRestore">Sicherung laden<input id="optRestore" type="file" accept=".json,application/json"></label>
-      </div>
-      <p class="msg" id="backupMsg" role="status"></p>
-    </section>
+      </details>
+      <details class="setgrp" id="grpData">
+        <summary><h3>Daten und Geräte</h3><span class="grp-state" id="stateData"></span></summary>
+        <div class="grp-in">
+      <section>
+        <h4>Automatischer Abgleich</h4>
+        <p>Speichert Aufnahmen, Gespräche, Bestwerte und Einstellungen in deinem privaten GitHub-Repository.</p>
+        <p class="msg" id="syncMsg" role="status"></p>
+        <div class="key-row">
+          <button id="btnSyncNow" type="button">Jetzt abgleichen</button>
+          <button id="btnSyncOff" type="button">Trennen</button>
+        </div>
+        <details class="setsub" id="syncSetup">
+          <summary>Repository und Token</summary>
+          <p>Der Token bleibt in diesem Browser. Er braucht nur für dieses eine Repository das Recht «Contents: Read and write». <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Token erstellen</a></p>
+          <div class="key-row">
+            <input id="optRepo" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Privates Repository" placeholder="konto/repository">
+            <input id="optToken" type="password" autocomplete="off" spellcheck="false" aria-label="GitHub-Token" placeholder="github_pat_…">
+            <button class="primary" id="btnSyncOn" type="button">Verbinden</button>
+          </div>
+        </details>
+      </section>
+      <section>
+        <h4>Anderes Gerät per QR-Code</h4>
+        <p>Überträgt Abgleich und API-Schlüssel verschlüsselt auf ein anderes Gerät.</p>
+        <div class="key-row">
+          <button id="btnScan" type="button">QR-Code scannen</button>
+          <button id="btnQr" type="button">QR-Code zeigen</button>
+          <button id="btnKeyQr" type="button">QR-Code nur für API-Schlüssel</button>
+        </div>
+        <p class="msg" id="scanMsg" role="status"></p>
+        <div id="qrBox" hidden>
+          <p>Tippe auf dem anderen Gerät in den Einstellungen unter «Daten und Geräte» auf «QR-Code scannen» oder scanne mit der Kamera-App. Gib dort danach diesen Code ein:</p>
+          <p class="qr-code" id="qrCode"></p>
+          <p id="qrKey"></p>
+          <div class="qr-art" id="qrArt"></div>
+        </div>
+      </section>
+      <section>
+        <h4>Sicherung als Datei</h4>
+        <p>Enthält alles ausser API-Schlüssel und Token. Beim Laden kommen Aufnahmen zu den vorhandenen dazu, die Einstellungen werden ersetzt.</p>
+        <div class="key-row">
+          <button id="btnBackup" type="button">Sicherung speichern</button>
+          <label class="file-btn" for="optRestore">Sicherung laden<input id="optRestore" type="file" accept=".json,application/json"></label>
+        </div>
+        <p class="msg" id="backupMsg" role="status"></p>
+      </section>
+        </div>
+      </details>
+    </div>
   </div>
 </div>
 
@@ -1136,7 +1182,7 @@ function starBtn(box,k,label,after){
   b.addEventListener('click',function(e){e.stopPropagation();toggleFav(k);after();});
   box.classList.add('has-star');box.appendChild(b);
 }
-function savePrefs(){try{localStorage.setItem('tastenweg-prefs',JSON.stringify(prefs));}catch(e){}syncSoon();}
+function savePrefs(){try{localStorage.setItem('tastenweg-prefs',JSON.stringify(prefs));}catch(e){}paintStates();syncSoon();}
 var viewBtns=[$('viewBoth'),$('viewNotes'),$('viewKeys')];
 function applyPrefs(){
   rootEl.dataset.view=prefs.view;
@@ -1162,10 +1208,22 @@ window.addEventListener('resize',paintNotes);
 
 /* Einstellungen */
 var settingsOpen=false,panelEl=$('panel');
-function openSettings(){if(libOpen)closeLib();seqMsg={};showKey();showSync();setKeyMsg('','');setBackupMsg('','');settingsOpen=true;panelEl.hidden=false;hideBars();renderSeqs();$('btnClose').focus();}
+function setState(id,text,err){var el=$('state'+id);el.textContent=text;el.className='grp-state'+(err?' err':'');}
+/* Stand in den Zeilen der Einstellungen, auch zugeklappt sichtbar */
+function paintStates(){
+  var n=ACTIONS.filter(function(a){return prefs.seq[a.id]&&prefs.seq[a.id].length;}).length;
+  setState('View',$('view'+prefs.view.charAt(0).toUpperCase()+prefs.view.slice(1)).textContent);
+  setState('Rec',prefs.bpm+' BPM, '+prefs.meter+'/4');
+  setState('Seq',n?n+' festgelegt':'Keine festgelegt');
+  setState('Claude',apiKey?'Schlüssel gespeichert':'Kein Schlüssel');
+  setState('Data',!ghToken?'Nicht verbunden':syncError?'Abgleich gestört':syncBusy?'Gleicht ab …':syncLast?'Abgeglichen':'Verbunden',!!(ghToken&&syncError));
+}
+function openSettings(){if(libOpen)closeLib();seqMsg={};showKey();showSync();setKeyMsg('','');setScanMsg('','');setBackupMsg('','');settingsOpen=true;panelEl.hidden=false;hideBars();renderSeqs();$('btnClose').focus();}
 function closeSettings(){hideQr();stopScan();$('linkBox').hidden=true;cancelRec();settingsOpen=false;panelEl.hidden=true;paintNotes();}
 $('btnSettings').addEventListener('click',openSettings);
 $('btnClose').addEventListener('click',closeSettings);
+$('grpSeq').addEventListener('toggle',function(){if(!this.open&&rec){cancelRec();renderSeqs();}});
+$('grpData').addEventListener('toggle',function(){if(!this.open)hideQr();});
 document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;if(!$('scan').hidden)stopScan();else if(settingsOpen)closeSettings();else if(libOpen)closeLib();else if(chatOpen)closeChat();else if(homeOpen)closeHome();else if(projOpen)closeProjects();});
 
 /* Tonfolgen */
@@ -1195,6 +1253,7 @@ function checkSeq(id,s){
 function stepName(t){return t>=1000?PEDALS[t]:noteName(t);}
 function seqText(s){return s.map(stepName).join(' – ');}
 function renderSeqs(){
+  paintStates();
   var box=$('seqs');box.textContent='';
   function head(text){var h=document.createElement('p');h.className='seq-group';h.textContent=text;box.appendChild(h);}
   function row(a){
@@ -1206,7 +1265,7 @@ function renderSeqs(){
     v.textContent=active?(rec.notes.length?seqText(rec.notes):'Spiele jetzt am Piano …'):(s.length?seqText(s):'Nicht festgelegt');
     v.id='seqNotes-'+a.id;
     var acts=document.createElement('div');acts.className='acts';
-    var r=document.createElement('button');r.type='button';r.id='seqRec-'+a.id;r.textContent=active?'Abbrechen':'Aufnehmen';
+    var r=document.createElement('button');r.type='button';r.id='seqRec-'+a.id;r.textContent=active?'Abbrechen':s.length?'Ändern':'Aufnehmen';
     r.addEventListener('click',function(){var on=rec&&rec.id===a.id;cancelRec();if(!on)startRec(a.id);renderSeqs();});
     acts.appendChild(r);
     if(s.length&&!active){
@@ -1921,11 +1980,12 @@ function syncSoon(ms){if(!ghToken)return;clearTimeout(syncTimer);syncTimer=setTi
 function dataLoaded(){loadedStores++;if(loadedStores===2)syncSoon(500);}
 function showSync(){
   $('optRepo').value=syncRepo;$('optToken').value='';$('optToken').placeholder=ghToken?'Token ist gespeichert':'github_pat_…';
-  $('btnSyncNow').hidden=$('btnSyncOff').hidden=$('btnQr').hidden=!ghToken;hideQr();
+  $('btnSyncNow').hidden=$('btnSyncOff').hidden=!ghToken;$('syncSetup').open=!ghToken;showQrBtns();
   paintSync();
 }
 function setSyncMsg(kind,text){var el=$('syncMsg');el.className='msg '+kind;el.textContent=text;}
 function paintSync(){
+  paintStates();
   if(syncError)setSyncMsg('err',syncError);
   else if(syncBusy)setSyncMsg('','Gleiche ab …');
   else if(!ghToken)setSyncMsg('','Noch nicht verbunden.');
@@ -2112,11 +2172,14 @@ async function openLink(data,code){
   var plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:all.slice(16,28)},await linkKey(code,all.slice(0,16)),all.slice(28));
   return JSON.parse(new TextDecoder().decode(plain));
 }
-function hideQr(){clearTimeout(linkTimer);$('qrBox').hidden=true;$('qrArt').textContent='';$('qrCode').textContent='';$('btnQr').textContent=$('btnKeyQr').textContent='QR-Code fürs Handy';}
+var qrFrom=null;
+function hideQr(){clearTimeout(linkTimer);qrFrom=null;$('qrBox').hidden=true;$('qrArt').textContent='';$('qrCode').textContent='';$('btnQr').textContent='QR-Code zeigen';$('btnKeyQr').textContent='QR-Code nur für API-Schlüssel';}
+/* Ohne Abgleich überträgt der erste Knopf schon nur den Schlüssel, der zweite wäre doppelt */
+function showQrBtns(){$('btnQr').hidden=!ghToken&&!apiKey;$('btnKeyQr').hidden=!(ghToken&&apiKey);hideQr();}
 async function showQr(btn,data,note){
-  var same=!$('qrBox').hidden&&btn.closest('section').contains($('qrBox'));
+  var same=qrFrom===btn;
   hideQr();if(same)return;
-  btn.closest('section').appendChild($('qrBox'));
+  setScanMsg('','');
   var code=Array.from(crypto.getRandomValues(new Uint8Array(8))).map(function(b){return CODE_CHARS[b&31];}).join('');
   btn.disabled=true;
   try{
@@ -2125,15 +2188,18 @@ async function showQr(btn,data,note){
     $('qrArt').innerHTML=q.createSvgTag({cellSize:4,margin:16,scalable:true});
     $('qrCode').textContent=code.slice(0,4)+' '+code.slice(4);
     $('qrKey').textContent=note;
-    $('qrBox').hidden=false;btn.textContent='QR-Code ausblenden';
+    $('qrBox').hidden=false;qrFrom=btn;btn.textContent='QR-Code ausblenden';
     clearTimeout(linkTimer);linkTimer=setTimeout(hideQr,300000);
     $('qrBox').scrollIntoView({block:'nearest'});
   }finally{btn.disabled=false;}
 }
+var KEY_NOTE='Übertragen wird nur der API-Schlüssel.';
 $('btnQr').addEventListener('click',function(){
   if(ghToken&&syncRepo)showQr(this,{r:syncRepo,t:ghToken,k:apiKey},apiKey?'Übertragen werden Repository, Token und API-Schlüssel.':'Übertragen werden Repository und Token. Ein API-Schlüssel ist in diesem Browser nicht gespeichert.');
+  else if(apiKey)showQr(this,{k:apiKey},KEY_NOTE);
 });
-$('btnKeyQr').addEventListener('click',function(){if(apiKey)showQr(this,{k:apiKey},'Übertragen wird nur der API-Schlüssel.');});
+$('btnKeyQr').addEventListener('click',function(){if(apiKey)showQr(this,{k:apiKey},KEY_NOTE);});
+function setScanMsg(kind,text){var el=$('scanMsg');el.className='msg '+kind;el.textContent=text;}
 function setLinkMsg(kind,text){var el=$('linkMsg');el.className='msg '+kind;el.textContent=text;}
 function takeLink(){
   if(location.hash.indexOf(LINK_MARK)!==0)return;
@@ -2158,7 +2224,7 @@ $('linkForm').addEventListener('submit',async function(e){
   $('btnLink').disabled=false;
   if(err){setLinkMsg('err',err);return;}
   linkData='';$('linkForm').hidden=true;
-  setLinkMsg('ok',(d.k?'Der API-Schlüssel ist übernommen. ':'')+(fresh?'Verbunden mit '+d.r+'. Hast du eine Sicherung aus der alten App, lade sie jetzt weiter unten.':d.r?'Der Abgleich war bereits verbunden.':''));
+  setLinkMsg('ok',(d.k?'Der API-Schlüssel ist übernommen. ':'')+(fresh?'Verbunden mit '+d.r+'. Hast du eine Sicherung aus der alten App, lade sie jetzt unter «Daten und Geräte».':d.r?'Der Abgleich war bereits verbunden.':''));
 });
 window.addEventListener('hashchange',takeLink);
 /* Scannen in der App: Chrome auf Android liest QR-Codes selbst, sonst hilft jsqr.js aus */
@@ -2185,16 +2251,16 @@ async function qrReader(){
     return r?r.data:'';
   };
 }
-async function startScan(fail){
-  stopScan();var run=scanRun,v=$('scanVideo'),stream;
+async function startScan(){
+  stopScan();hideQr();setScanMsg('','');var run=scanRun,v=$('scanVideo'),stream;
   $('linkBox').hidden=true;
   try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}});}
   catch(e){
-    fail('err',e.name==='NotAllowedError'?'Der Kamerazugriff ist blockiert. Erlaube ihn in Chrome über das Symbol links neben der Adresse.':e.name==='NotFoundError'?'Dieses Gerät hat keine Kamera.':'Die Kamera lässt sich nicht öffnen.');
+    setScanMsg('err',e.name==='NotAllowedError'?'Der Kamerazugriff ist blockiert. Erlaube ihn in Chrome über das Symbol links neben der Adresse.':e.name==='NotFoundError'?'Dieses Gerät hat keine Kamera.':'Die Kamera lässt sich nicht öffnen.');
     return;
   }
   if(run!==scanRun||!settingsOpen){stream.getTracks().forEach(function(t){t.stop();});return;}
-  scanStream=stream;v.srcObject=stream;$('scan').hidden=false;$('btnScanStop').focus();paintSync();setKeyMsg('','');
+  scanStream=stream;v.srcObject=stream;$('scan').hidden=false;$('btnScanStop').focus();
   try{
     await v.play();
     var read=await qrReader();
@@ -2206,11 +2272,10 @@ async function startScan(fail){
       if(at>=0){stopScan();askCode(text.slice(at+LINK_MARK.length));return;}
       await new Promise(function(ok){setTimeout(ok,150);});
     }
-  }catch(e){if(run===scanRun){stopScan();fail('err','Der QR-Code lässt sich hier nicht lesen. Scanne ihn mit der Kamera-App.');}}
+  }catch(e){if(run===scanRun){stopScan();setScanMsg('err','Der QR-Code lässt sich hier nicht lesen. Scanne ihn mit der Kamera-App.');}}
 }
-$('btnScan').hidden=$('btnKeyScan').hidden=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
-$('btnScan').addEventListener('click',function(){startScan(setSyncMsg);});
-$('btnKeyScan').addEventListener('click',function(){startScan(setKeyMsg);});
+$('btnScan').hidden=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
+$('btnScan').addEventListener('click',startScan);
 $('btnScanStop').addEventListener('click',stopScan);
 document.addEventListener('visibilitychange',function(){if(document.hidden)stopScan();});
 
@@ -2218,7 +2283,7 @@ document.addEventListener('visibilitychange',function(){if(document.hidden)stopS
 var API_URL='https://api.anthropic.com/v1/messages',KEY_NAME='tastenweg-key';
 var apiKey='';try{apiKey=localStorage.getItem(KEY_NAME)||'';}catch(e){}
 function setKeyMsg(kind,text){var el=$('keyMsg');el.className='msg '+kind;el.textContent=text;}
-function showKey(){$('optKey').value='';$('optKey').placeholder=apiKey?'Schlüssel ist gespeichert':'sk-ant-…';$('btnKeyDel').hidden=!apiKey;$('btnKeyTest').hidden=!apiKey;$('btnKeyQr').hidden=!apiKey;hideQr();}
+function showKey(){$('optKey').value='';$('optKey').placeholder=apiKey?'Schlüssel ist gespeichert':'sk-ant-…';$('btnKeyDel').hidden=!apiKey;$('btnKeyTest').hidden=!apiKey;showQrBtns();paintStates();}
 $('btnKeySave').addEventListener('click',function(){
   var v=$('optKey').value.trim();
   if(!v){setKeyMsg('err','Füge zuerst deinen Schlüssel ein.');return;}
@@ -2444,7 +2509,7 @@ $('btnChatNew').addEventListener('click',function(e){
   chatHead();
   renderChat();
 });
-$('btnChatKey').addEventListener('click',function(){chatReturn=false;closeChat();openSettings();$('optKey').focus();});
+$('btnChatKey').addEventListener('click',function(){chatReturn=false;closeChat();openSettings();$('grpClaude').open=true;$('optKey').focus();});
 var pendingImg=null;
 function readImage(file){
   return new Promise(function(res,rej){

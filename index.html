@@ -289,6 +289,12 @@ button:disabled{opacity:.55;cursor:default}
 .qr-art svg{display:block;width:100%;height:auto}
 .panel .qr-code{margin:8px 0;font:700 1.5rem var(--body);letter-spacing:.12em;color:var(--ink)}
 #linkCode{text-transform:uppercase}
+.scan{position:fixed;inset:0;z-index:60;background:#000;color:#fff;display:flex;flex-direction:column}
+.scan[hidden]{display:none}
+.scan video{flex:1;min-height:0;width:100%;object-fit:contain}
+.scan-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px))}
+.scan-foot p{margin:0}
+.scan-foot button{color:#111;background:#fff}
 .key-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
 .key-row input[type=password],.key-row input[type=text]{flex:1 1 200px;min-width:0;min-height:44px;padding:0 10px;font:inherit;color:inherit;border:1px solid var(--line);border-radius:6px;background:var(--sheet)}
 .file-btn{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:6px;background:var(--sheet);cursor:pointer}
@@ -480,10 +486,11 @@ html.fs .stats dd{font-size:1.125rem}
         <button id="btnSyncNow" type="button">Jetzt abgleichen</button>
         <button id="btnSyncOff" type="button">Trennen</button>
         <button id="btnQr" type="button">QR-Code fürs Handy</button>
+        <button id="btnScan" type="button">QR-Code scannen</button>
       </div>
       <p class="msg" id="syncMsg" role="status"></p>
       <div id="qrBox" hidden>
-        <p>Scanne den QR-Code mit der Handykamera, öffne den Link in Chrome und tippe dort diesen Code ein:</p>
+        <p>Tippe auf dem Handy in den Einstellungen von Tastenweg auf «QR-Code scannen» oder scanne mit der Kamera-App. Gib dort danach diesen Code ein:</p>
         <p class="qr-code" id="qrCode"></p>
         <p id="qrKey"></p>
         <div class="qr-art" id="qrArt"></div>
@@ -499,6 +506,11 @@ html.fs .stats dd{font-size:1.125rem}
       <p class="msg" id="backupMsg" role="status"></p>
     </section>
   </div>
+</div>
+
+<div class="scan" id="scan" role="dialog" aria-label="QR-Code scannen" hidden>
+  <video id="scanVideo" playsinline muted></video>
+  <div class="scan-foot"><p>Richte die Kamera auf den QR-Code am anderen Gerät.</p><button id="btnScanStop" type="button">Abbrechen</button></div>
 </div>
 
 <div class="panel wide view" id="home" aria-labelledby="homeTitle" hidden>
@@ -1149,10 +1161,10 @@ window.addEventListener('resize',paintNotes);
 /* Einstellungen */
 var settingsOpen=false,panelEl=$('panel');
 function openSettings(){if(libOpen)closeLib();seqMsg={};showKey();showSync();setKeyMsg('','');setBackupMsg('','');settingsOpen=true;panelEl.hidden=false;hideBars();renderSeqs();$('btnClose').focus();}
-function closeSettings(){hideQr();$('linkBox').hidden=true;cancelRec();settingsOpen=false;panelEl.hidden=true;paintNotes();}
+function closeSettings(){hideQr();stopScan();$('linkBox').hidden=true;cancelRec();settingsOpen=false;panelEl.hidden=true;paintNotes();}
 $('btnSettings').addEventListener('click',openSettings);
 $('btnClose').addEventListener('click',closeSettings);
-document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;if(settingsOpen)closeSettings();else if(libOpen)closeLib();else if(chatOpen)closeChat();else if(homeOpen)closeHome();else if(projOpen)closeProjects();});
+document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;if(!$('scan').hidden)stopScan();else if(settingsOpen)closeSettings();else if(libOpen)closeLib();else if(chatOpen)closeChat();else if(homeOpen)closeHome();else if(projOpen)closeProjects();});
 
 /* Tonfolgen */
 var GLOBAL=['home','demo','prev','fwd','reset','ref','record','library','full'],MENU=['next','confirm','back'];
@@ -2118,9 +2130,12 @@ $('btnQr').addEventListener('click',async function(){
 function setLinkMsg(kind,text){var el=$('linkMsg');el.className='msg '+kind;el.textContent=text;}
 function takeLink(){
   if(location.hash.indexOf(LINK_MARK)!==0)return;
-  linkData=location.hash.slice(LINK_MARK.length);
+  var data=location.hash.slice(LINK_MARK.length);
   history.replaceState(null,'',location.pathname+location.search);
-  openSettings();$('linkBox').hidden=false;$('linkForm').hidden=false;$('linkCode').value='';setLinkMsg('','');
+  openSettings();askCode(data);
+}
+function askCode(data){
+  linkData=data;$('linkBox').hidden=false;$('linkForm').hidden=false;$('linkCode').value='';setLinkMsg('','');
   $('linkCode').focus();$('linkBox').scrollIntoView({block:'start'});
 }
 $('linkForm').addEventListener('submit',async function(e){
@@ -2138,6 +2153,57 @@ $('linkForm').addEventListener('submit',async function(e){
   setLinkMsg('ok','Verbunden mit '+d.r+(d.k?', der API-Schlüssel ist übernommen.':'.')+' Hast du eine Sicherung aus der alten App, lade sie jetzt weiter unten.');
 });
 window.addEventListener('hashchange',takeLink);
+/* Scannen in der App: Chrome auf Android liest QR-Codes selbst, sonst hilft jsqr.js aus */
+var scanStream=null,scanRun=0;
+function stopScan(){
+  scanRun++;$('scan').hidden=true;
+  if(scanStream){scanStream.getTracks().forEach(function(t){t.stop();});scanStream=null;}
+  $('scanVideo').srcObject=null;
+}
+function loadScript(src){return new Promise(function(ok,no){var s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=function(){s.remove();no(new Error('load'));};document.head.appendChild(s);});}
+async function qrReader(){
+  try{
+    if(window.BarcodeDetector&&(await BarcodeDetector.getSupportedFormats()).indexOf('qr_code')>=0){
+      var det=new BarcodeDetector({formats:['qr_code']});
+      return async function(v){var r=await det.detect(v);return r.length?r[0].rawValue:'';};
+    }
+  }catch(e){}
+  if(!window.jsQR)await loadScript('jsqr.js');
+  var cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true});
+  return async function(v){
+    var f=Math.min(1,900/Math.max(v.videoWidth,v.videoHeight));
+    cv.width=Math.round(v.videoWidth*f);cv.height=Math.round(v.videoHeight*f);cx.drawImage(v,0,0,cv.width,cv.height);
+    var r=jsQR(cx.getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height,{inversionAttempts:'dontInvert'});
+    return r?r.data:'';
+  };
+}
+async function startScan(){
+  stopScan();var run=scanRun,v=$('scanVideo'),stream;
+  $('linkBox').hidden=true;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}});}
+  catch(e){
+    setSyncMsg('err',e.name==='NotAllowedError'?'Der Kamerazugriff ist blockiert. Erlaube ihn in Chrome über das Symbol links neben der Adresse.':e.name==='NotFoundError'?'Dieses Gerät hat keine Kamera.':'Die Kamera lässt sich nicht öffnen.');
+    return;
+  }
+  if(run!==scanRun||!settingsOpen){stream.getTracks().forEach(function(t){t.stop();});return;}
+  scanStream=stream;v.srcObject=stream;$('scan').hidden=false;$('btnScanStop').focus();paintSync();
+  try{
+    await v.play();
+    var read=await qrReader();
+    while(run===scanRun){
+      var text='';
+      if(v.readyState>=2)try{text=await read(v);}catch(e){text='';}
+      if(run!==scanRun)return;
+      var at=text.indexOf(LINK_MARK);
+      if(at>=0){stopScan();askCode(text.slice(at+LINK_MARK.length));return;}
+      await new Promise(function(ok){setTimeout(ok,150);});
+    }
+  }catch(e){if(run===scanRun){stopScan();setSyncMsg('err','Der QR-Code lässt sich hier nicht lesen. Scanne ihn mit der Kamera-App.');}}
+}
+$('btnScan').hidden=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
+$('btnScan').addEventListener('click',startScan);
+$('btnScanStop').addEventListener('click',stopScan);
+document.addEventListener('visibilitychange',function(){if(document.hidden)stopScan();});
 
 /* ---------- Claude ---------- */
 var API_URL='https://api.anthropic.com/v1/messages',KEY_NAME='tastenweg-key';

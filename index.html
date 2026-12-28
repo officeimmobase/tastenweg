@@ -424,6 +424,10 @@ html.fs .stats dd{font-size:1.125rem}
     <button id="nbUndo" type="button" aria-label="Rückgängig" title="Rückgängig">↶</button>
     <button id="nbClose" type="button" aria-label="Bearbeiten beenden" title="Fertig">✕</button>
   </div>
+  <div class="nb-row" id="nbLenRow">
+    <button class="nb-txt" id="nbShort" type="button">Kürzer</button>
+    <button class="nb-txt" id="nbLong" type="button">Länger</button>
+  </div>
   <div class="nb-row" id="nbStaffRow" hidden>
     <button class="nb-txt" id="nbStOne" type="button">Diese Note</button>
     <button class="nb-txt" id="nbStChord" type="button">Ganzer Akkord</button>
@@ -1711,13 +1715,13 @@ function splitLen(q,len,barLen){
 }
 function staffTokens(items,bars,barLen,g){
   var map={},qs;
-  items.forEach(function(o){var c=map[o.q]||(map[o.q]={q:o.q,midis:[],len:0,src:{}});if(c.midis.indexOf(o.n)<0)c.midis.push(o.n);c.src[o.n]=o.i;c.len=Math.max(c.len,o.len);});
+  items.forEach(function(o){var c=map[o.q]||(map[o.q]={q:o.q,midis:[],len:0,src:{}});if(c.midis.indexOf(o.n)<0)c.midis.push(o.n);c.src[o.n]=o.i;c.len=Math.max(c.len,o.len);c.fix=c.fix||o.fix;});
   qs=Object.keys(map).map(Number).sort(function(a,b){return a-b;});
   var out=[],cur=0;
   function rest(from,to){splitLen(from,to-from,barLen).forEach(function(p){out.push({q:p.q,len:p.len,midis:null,tie:false});});}
   qs.forEach(function(q,i){
     var c=map[q],next=qs[i+1],end=q+c.len;
-    if(next!==undefined){if(end>next||next-end<=g)end=next;}
+    if(next!==undefined){if(end>next||(!c.fix&&next-end<=g))end=next;}
     if(q>cur)rest(cur,q);
     var parts=splitLen(q,end-q,barLen);
     parts.forEach(function(p,k){out.push({q:p.q,q0:q,src:c.src,len:p.len,midis:c.midis.slice().sort(function(a,b){return a-b;}),tie:k<parts.length-1});});
@@ -1756,7 +1760,7 @@ function transcribe(r,grid){
   var g=grid||2,per=r.meter||4,barLen=per*4,u=60000/r.bpm/4,step=u*g;
   var shift=median(r.notes.map(function(o){var x=o.t/step;return (x-Math.round(x))*step;}));
   var items=r.notes.map(function(o,i){
-    return {i:i,h:o.h,n:o.n,q:Math.max(0,Math.round((o.t-shift)/step))*g,len:Math.max(g,Math.round(o.d/step)*g)};
+    return {i:i,h:o.h,fix:o.fix,n:o.n,q:Math.max(0,Math.round((o.t-shift)/step))*g,len:Math.max(g,Math.round(o.d/step)*g)};
   });
   assignHands(items);
   var maxQ=items.reduce(function(m,o){return Math.max(m,o.q+o.len);},1),bars=Math.ceil(maxQ/barLen);
@@ -1884,12 +1888,12 @@ function nbInfo(){
   var it=nbItem(sel);if(!it){$('nbInfo').textContent='';return;}
   var T=grand.T,bar=Math.floor(it.q/T.barLen)+1,qb=(it.q%T.barLen)/4,beat=Math.floor(qb)+1,fr={0.25:'¼',0.5:'½',0.75:'¾'}[qb-Math.floor(qb)]||'';
   beat=beat+fr;
-  $('nbInfo').textContent=noteName(it.n)+' · '+(it.staff==='r'?'Violinschlüssel':'Bassschlüssel')+' · Takt '+bar+', Schlag '+beat;
+  $('nbInfo').textContent=noteName(it.n)+' · '+(it.staff==='r'?'Violinschlüssel':'Bassschlüssel')+' · Takt '+bar+', Schlag '+beat+' · '+lenName(shownLen(it));
   $('nbUndo').disabled=!undoStack.length;
 }
 function nbShow(mode){
   var bar=$('noteBar');
-  $('nbMain').hidden=mode!=='edit';$('nbStaffRow').hidden=true;$('nbCopyRow').hidden=mode!=='copy';
+  $('nbMain').hidden=$('nbLenRow').hidden=mode!=='edit';$('nbStaffRow').hidden=true;$('nbCopyRow').hidden=mode!=='copy';
   if(mode==='copy')$('nbInfo').textContent='Übungsstücke bleiben unverändert. Bearbeite eine Kopie unter «Meine Stücke».';
   else nbInfo();
   bar.hidden=false;markSel();placeBar();
@@ -1924,6 +1928,24 @@ function moveTime(dir){
 function movePitch(dir){
   editNotes(function(r){var o=r.notes[sel],n=o.n+dir;if(n<21||n>108)return false;o.n=n;previewNote(n);});
 }
+/* Ein System zeigt eine Stimme: Töne, die zusammen beginnen, haben dort eine gemeinsame Länge und enden spätestens
+   beim nächsten Einsatz. Darum ändern die Knöpfe den ganzen Akkord. fix heisst: Länge von Hand gewählt, Pausen nicht auffüllen. */
+var LEN_NAMES={1:'Sechzehntel',2:'Achtel',3:'punktierte Achtel',4:'Viertel',6:'punktierte Viertel',8:'Halbe',12:'punktierte Halbe',16:'Ganze'};
+function lenName(l){return LEN_NAMES[l]||String(l/4).replace('.',',')+' Schläge';}
+function shownLen(it){return (it.staff==='r'?grand.T.treble:grand.T.bass).reduce(function(a,t){return a+(t.midis&&t.q0===it.q?t.len:0);},0);}
+function changeLen(dir){
+  var it=nbItem(sel);if(!it)return;
+  var T=grand.T,g=prefs.grid,cur=shownLen(it),steps=VALUES.filter(function(v){return v%g===0;}).reverse(),to,note='';
+  for(var k=32;k<=16*T.bars+16;k+=16)steps.push(k);
+  if(dir<0)to=steps.filter(function(v){return v<cur;}).pop();
+  else{
+    var next=T.items.reduce(function(m,x){return x.staff===it.staff&&x.q>it.q?Math.min(m,x.q-it.q):m;},Infinity);
+    to=cur>=next?undefined:Math.min(next,steps.filter(function(v){return v>cur;})[0]);
+    if(cur>=next)note='Länger geht nicht, hier beginnt schon die nächste Note in diesem System.';
+  }
+  if(!to){$('nbInfo').textContent=note||'Kürzer geht nicht. Die kürzeste Note stellst du in den Einstellungen ein.';placeBar();return;}
+  editNotes(function(r){T.items.forEach(function(x){if(x.q===it.q&&x.staff===it.staff){var o=r.notes[x.i];o.d=Math.round(to*T.u*.98);o.fix=1;}});});
+}
 function moveStaff(scope){
   editNotes(function(r){
     var it=nbItem(sel),T=grand.T,to=it.staff==='r'?'l':'r';
@@ -1953,6 +1975,8 @@ $('nbUp').addEventListener('click',function(){movePitch(1);});
 $('nbDown').addEventListener('click',function(){movePitch(-1);});
 $('nbLeft').addEventListener('click',function(){moveTime(-1);});
 $('nbRight').addEventListener('click',function(){moveTime(1);});
+$('nbShort').addEventListener('click',function(){changeLen(-1);});
+$('nbLong').addEventListener('click',function(){changeLen(1);});
 $('nbStaff').addEventListener('click',function(){var row=$('nbStaffRow');row.hidden=!row.hidden;placeBar();});
 $('nbStOne').addEventListener('click',function(){moveStaff('one');});
 $('nbStChord').addEventListener('click',function(){moveStaff('chord');});

@@ -1469,6 +1469,7 @@ function libItem(e,inFav){
     btn('Speichern',function(){var v=inp.value.trim();if(v){e.rec.title=v;putRecording(e.rec);if(isRec()&&lesson.rec.id===e.rec.id){lesson.title=v;paintPieceBar();}}renaming=null;renderLib();});
   }else{
     btn('Umbenennen',function(){renaming=e.rec.id;confirmDel=null;renderLib();});
+    if(e.rec.source==='mikrofon')btn('Tempo ändern',function(){retimeRec(e.rec);});
     btn('Duplizieren',function(){duplicateRec(e.rec);});
     if(e.rec.chatKey&&chats[e.rec.chatKey])btn('Projekt öffnen',function(){openChat(chats[e.rec.chatKey],'lib');});
     btn('Zusammenführen',function(){mergeFrom=e.rec;confirmDel=null;renaming=null;renderLib();});
@@ -2406,7 +2407,7 @@ async function micAnalyse(){
       if(run!==micRun)return;$('micProg').value=p;$('micWorkText').textContent='Töne werden erkannt: '+Math.round(p*100)+' %';
     },function(){return run!==micRun;});
     if(run!==micRun||!raw)return;
-    notes=Tonerkennung.notes(raw);
+    notes=tidyMic(Tonerkennung.notes(raw));
   }catch(e){if(run===micRun)micFail('Die Auswertung hat nicht geklappt. Beim ersten Mal braucht sie eine Internetverbindung. Deine Aufnahme ist noch da.',true);return;}
   if(!notes.length){micFail('Es wurden keine Töne erkannt. Geh näher ans Klavier und nimm nochmals auf.');return;}
   micRaw={id:null,notes:notes,bpm:a.bpm||guessBpm(notes),given:!!a.bpm,meter:prefs.meter};
@@ -2414,19 +2415,33 @@ async function micAnalyse(){
 }
 function micResult(){
   micStage('micDone');
-  $('micFound').textContent=micRaw.notes.length+(micRaw.notes.length===1?' Ton':' Töne')+' erkannt. '+(micRaw.given?'Das Tempo ist das vom Lichttakt.':'Das Tempo ist geschätzt.');
+  $('micFound').textContent=micRaw.notes.length+(micRaw.notes.length===1?' Ton':' Töne')+' erkannt. '+(micRaw.saved?'Wähle das passende Tempo.':micRaw.given?'Das Tempo ist das vom Lichttakt.':'Das Tempo ist geschätzt.');
   $('micBpm').value=micRaw.bpm;$('micMeter').value=micRaw.meter;$('micGrid').value=prefs.grid;micBpmShow();$('btnMicMake').focus();
 }
-/* Abstände naher Einsätze sollen auf Schläge und halbe Schläge fallen. Bei Gleichstand gewinnt ein mittleres Tempo. */
+/* Typische Fehler der Erkennung: Geräusche beim Hinlegen des Geräts, ein leises kurzes Echo eine Oktave höher
+   und ein Einsatz, der in zwei Stücke zerfällt. */
+function tidyMic(notes){
+  var out=[];
+  notes.forEach(function(o){
+    for(var i=out.length-1;i>=0&&o.t-out[i].t<110;i--)if(out[i].n===o.n){out[i].d=Math.max(out[i].d,o.t+o.d-out[i].t);out[i].v=Math.max(out[i].v,o.v);return;}
+    out.push({n:o.n,v:o.v,t:o.t,d:o.d});
+  });
+  out=out.filter(function(o){return !out.some(function(u){return u.n===o.n-12&&Math.abs(u.t-o.t)<60&&o.d<u.d*.5&&o.v<u.v-12;});});
+  /* Wenige Töne, dann mindestens drei Sekunden Stille: Die Musik beginnt erst danach */
+  for(var k=Math.min(6,Math.floor(out.length*.15));k>0;k--)if(out[k].t-Math.max.apply(null,out.slice(0,k).map(function(o){return o.t+o.d;}))>=3000)return out.slice(k);
+  return out;
+}
+/* Abstände naher Einsätze sollen auf Schläge und halbe Schläge fallen. Akkorde zählen mehr als einzelne Töne, weil sie meist auf dem Schlag liegen. Bei Gleichstand gewinnt ein mittleres Tempo. */
 function onsets(notes){var out=[];notes.forEach(function(o){if(!out.length||o.t-out[out.length-1]>50)out.push(o.t);});return out;}
 function guessBpm(notes){
-  var on=onsets(notes),gaps=[],best=prefs.bpm,top=-Infinity;
-  for(var i=0;i<on.length;i++)for(var j=i+1;j<on.length&&on[j]-on[i]<2600;j++)gaps.push(on[j]-on[i]);
+  var on=onsets(notes),gaps=[],sum=0,best=prefs.bpm,top=-Infinity;
+  var size=on.map(function(t,i){return notes.filter(function(o){return o.t>=t&&(i+1===on.length||o.t<on[i+1]);}).length;});
+  for(var i=0;i<on.length;i++)for(var j=i+1;j<on.length&&on[j]-on[i]<2600;j++){var w=size[i]*size[j];gaps.push([on[j]-on[i],w]);sum+=w;}
   if(gaps.length<3)return best;
   for(var b=50;b<=170;b++){
     var beat=60000/b,s=0;
-    gaps.forEach(function(g){s+=.6*Math.cos(4*Math.PI*g/beat)+.4*Math.cos(2*Math.PI*g/beat);});
-    s=s/gaps.length-.3*Math.pow(Math.log2(b/95),2);
+    gaps.forEach(function(g){s+=g[1]*(.6*Math.cos(4*Math.PI*g[0]/beat)+.4*Math.cos(2*Math.PI*g[0]/beat));});
+    s=s/sum-.3*Math.pow(Math.log2(b/95),2);
     if(s>top){top=s;best=b;}
   }
   return best;
@@ -2443,7 +2458,7 @@ function straighten(notes,bpm,grid){
   var k=0;
   return notes.map(function(o){
     while(k+1<on.length&&on[k+1]<=o.t)k++;
-    return {n:o.n,v:o.v,t:Math.round((pos[k]+(o.t-on[k])/pers[k])*base),d:Math.max(30,Math.round(o.d*base/pers[k]))};
+    return Object.assign({},o,{t:Math.round((pos[k]+(o.t-on[k])/pers[k])*base),d:Math.max(30,Math.round(o.d*base/pers[k]))});
   });
 }
 function makeMic(){
@@ -2452,7 +2467,7 @@ function makeMic(){
   var num=recordings.reduce(function(m,r){var x=/^Mikrofon (\d+)$/.exec(r.title);return x?Math.max(m,+x[1]):m;},0)+1,now=Date.now();
   var r={id:old?old.id:now,title:old?old.title:'Mikrofon '+num,created:old?old.created:now,bpm:bpm,meter:meter,source:'mikrofon',notes:straighten(micRaw.notes,bpm,grid),pedal:[]};
   var kept=putRecording(r);
-  micRaw.id=freshRec=r.id;closeMic();showPractice();openRec(r);
+  micRaw.id=r.id;freshRec=micRaw.saved?null:r.id;closeMic();showPractice();openRec(r);
   say(kept?'right':'wrong',kept?r.title+' als Noten':r.title+' ist nicht dauerhaft gespeichert',kept?'Tippe eine Note an, um sie zu korrigieren.':'Dieser Browser erlaubt hier keinen Speicher.');
 }
 [$('btnMicLib'),$('btnMicHome')].forEach(function(b){b.hidden=!(navigator.mediaDevices&&window.MediaRecorder);b.addEventListener('click',openMic);});
@@ -2461,7 +2476,9 @@ $('btnMicStop').addEventListener('click',stopMic);
 $('btnMicClose').addEventListener('click',closeMic);
 $('btnMicRetry').addEventListener('click',micAnalyse);
 $('btnMicMake').addEventListener('click',makeMic);
-$('btnRecTempo').addEventListener('click',function(){if(!micRaw||recState)return;stopDemo();micOpen=true;$('mic').hidden=false;micResult();});
+function reopenMic(){if(!micRaw||recState)return;stopDemo();micOpen=true;$('mic').hidden=false;micResult();}
+function retimeRec(r){micRaw={id:r.id,saved:true,notes:JSON.parse(JSON.stringify(r.notes)),bpm:r.bpm,meter:r.meter||4};reopenMic();}
+$('btnRecTempo').addEventListener('click',reopenMic);
 $('micLight').addEventListener('change',micBpmShow);
 [$('micBpm'),$('micLightBpm')].forEach(function(e){e.addEventListener('input',micBpmShow);});
 $('btnMicHalf').addEventListener('click',function(){$('micBpm').value=Math.round($('micBpm').value/2);micBpmShow();});

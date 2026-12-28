@@ -1045,15 +1045,16 @@ function bus(){
 }
 /* Etwas Vorlauf: Liegt der Beginn beim Rechnen schon in der Vergangenheit, setzt der Ton mit einem Knacken ein. */
 function soon(){return ctx.currentTime+Math.min(0.03,Math.max(0.005,ctx.baseLatency||0.01));}
-function tone(n,vel){
+/* when: Zeitpunkt auf der Audiouhr, ohne Angabe sofort. Die Rückgabe beendet den Ton, auf Wunsch ebenfalls zu einem Zeitpunkt. */
+function tone(n,vel,when){
   try{
     if(!getCtx())return function(){};
-    var o=ctx.createOscillator(),g=ctx.createGain(),rel=ctx.createGain(),t=soon(),peak=0.08+0.2*(vel/127);
+    var o=ctx.createOscillator(),g=ctx.createGain(),rel=ctx.createGain(),t=Math.max(soon(),when||0),peak=0.08+0.2*(vel/127);
     o.type='triangle';o.frequency.value=440*Math.pow(2,(n-69)/12);
     g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(peak,t+0.008);g.gain.exponentialRampToValueAtTime(0.02,t+1.6);
     o.connect(g);g.connect(rel);rel.connect(bus());o.start(t);
     /* Ausklingen über einen eigenen Regler: Bricht man den Verlauf in g ab, springt die Lautstärke hörbar zurück. */
-    return function(){var e=Math.max(soon(),t+0.01);rel.gain.setValueAtTime(1,e);rel.gain.setTargetAtTime(0,e,0.06);o.stop(e+0.5);};
+    return function(at){if(!at&&ctx.currentTime<t){rel.disconnect();o.stop();return;}var e=Math.max(soon(),t+0.01,at||0);rel.gain.setValueAtTime(1,e);rel.gain.setTargetAtTime(0,e,0.06);o.stop(e+0.5);};
   }catch(e){return function(){};}
 }
 
@@ -1659,17 +1660,26 @@ function moveHead(t){
 }
 function playRec(r,solo,from){
   from=from||0;
-  var all=r.notes.filter(function(o){return o.t>=from-25;}),lo=from||r.notes.reduce(function(m,o){return Math.min(m,o.t);},0),lead=200-lo,sounding={},last=0,seq=0;
-  function off(key){var s=sounding[key];if(!s)return;delete sounding[key];if(outConnected())sendOut([0x80,s.n,0]);if(s.stop)s.stop();var k=keys[s.n];if(k)k.classList.remove('down');}
+  var all=r.notes.filter(function(o){return o.t>=from-25;}),lo=from||r.notes.reduce(function(m,o){return Math.min(m,o.t);},0),lead=200-lo,sounding={},last=0,seq=0,t0=performance.now(),base=null,AHEAD=100;
+  /* Browser-Timer treffen nur auf 10 bis 20 ms genau, das ruckelt. Darum rechnet jeder Ton seinen Einsatz auf der Audiouhr aus, der Timer kommt nur etwas früher. */
+  function clock(ms){
+    if(!getCtx())return 0;
+    var est=ctx.currentTime-(performance.now()-t0)/1000;
+    if(base===null||Math.abs(est-base)>0.06)base=est;
+    return base+ms/1000;
+  }
+  function off(key){var s=sounding[key];if(!s)return;delete sounding[key];if(s.stop){if(!s.ended)s.stop();}else if(outConnected())sendOut([0x80,s.n,0]);var k=keys[s.n];if(k)k.classList.remove('down');}
+  getCtx();
   all.forEach(function(o){
     var key=++seq,at=o.t+lead,to=at+o.d;
     last=Math.max(last,to);
+    demoTimers.push(setTimeout(function(){if(!outConnected())sounding[key]={n:o.n,stop:tone(o.n,o.v,clock(at))};},at-AHEAD));
+    demoTimers.push(setTimeout(function(){var s=sounding[key];if(s&&s.stop){s.stop(clock(to));s.ended=true;}},to-AHEAD));
     demoTimers.push(setTimeout(function(){
-      var k=keys[o.n],stop=null;
+      var k=keys[o.n];
       if(k)k.classList.add('down');
       if(!solo)followPlay(o.t);
-      if(outConnected())sendOut([0x90,o.n,o.v]);else stop=tone(o.n,o.v);
-      sounding[key]={n:o.n,stop:stop};
+      if(!sounding[key]&&outConnected()){sendOut([0x90,o.n,o.v]);sounding[key]={n:o.n};}
     },at));
     demoTimers.push(setTimeout(function(){off(key);},to));
   });

@@ -1036,7 +1036,7 @@ document.addEventListener('pointerdown',function(){if(ctx&&ctx.state==='suspende
 var busOut=null;
 function bus(){
   if(!busOut||busOut.context!==ctx){
-    busOut=ctx.createGain();busOut.gain.value=0.55;
+    busOut=ctx.createGain();busOut.gain.value=0.75;
     var c=ctx.createDynamicsCompressor();
     c.threshold.value=-10;c.knee.value=6;c.ratio.value=20;c.attack.value=0.003;c.release.value=0.2;
     busOut.connect(c);c.connect(ctx.destination);

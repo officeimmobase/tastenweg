@@ -1264,7 +1264,7 @@ function applyPrefs(){
   $('optZoom').value=prefs.zoom;
   $('zoomVal').textContent=prefs.zoom+' %';
   $('optBpm').value=prefs.bpm;$('bpmVal').textContent=prefs.bpm+' BPM';
-  $('optMeter').value=prefs.meter;$('optGrid').value=prefs.grid;$('optModel').value=prefs.model;$('optOct').checked=prefs.oct;refButton();
+  $('optMeter').value=prefs.meter;$('optGrid').value=gridOf(isRec()&&lesson.rec);$('optModel').value=prefs.model;$('optOct').checked=prefs.oct;refButton();
   $('optLbl').value=prefs.lbl;$('lblVal').textContent=prefs.lbl+' %';
   paintNotes();
 }
@@ -1272,7 +1272,13 @@ viewBtns.forEach(function(b){b.addEventListener('click',function(){prefs.view=b.
 $('optZoom').addEventListener('input',function(e){prefs.zoom=+e.target.value;savePrefs();applyPrefs();});
 $('optBpm').addEventListener('input',function(e){prefs.bpm=+e.target.value;savePrefs();applyPrefs();});
 $('optMeter').addEventListener('change',function(e){prefs.meter=+e.target.value;savePrefs();});
-$('optGrid').addEventListener('change',function(e){prefs.grid=+e.target.value;savePrefs();if(isRec()){buildScore();reset();}});
+/* Ein Stück kann seine kürzeste Note selbst mitbringen (rec.grid). Dann gilt die Auswahl nur für dieses Stück. */
+function gridOf(r){return r&&(r.grid===1||r.grid===2)?r.grid:prefs.grid;}
+$('optGrid').addEventListener('change',function(e){
+  var g=+e.target.value;
+  if(isRec()&&lesson.rec.grid){lesson.rec.grid=g;putRecording(lesson.rec);}else{prefs.grid=g;savePrefs();}
+  if(isRec()){buildScore();reset();}
+});
 window.addEventListener('resize',paintNotes);
 
 /* Einstellungen */
@@ -1287,7 +1293,7 @@ function paintStates(){
   setState('Claude',apiKey?'Schlüssel gespeichert':'Kein Schlüssel');
   setState('Data',!ghToken?'Nicht verbunden':syncError?'Abgleich gestört':syncBusy?'Gleicht ab …':syncLast?'Abgeglichen':'Verbunden',!!(ghToken&&syncError));
 }
-function openSettings(){if(libOpen)closeLib();seqMsg={};showKey();showSync();setKeyMsg('','');setScanMsg('','');setBackupMsg('','');settingsOpen=true;panelEl.hidden=false;hideBars();renderSeqs();$('btnClose').focus();}
+function openSettings(){if(libOpen)closeLib();seqMsg={};$('optGrid').value=gridOf(isRec()&&lesson.rec);showKey();showSync();setKeyMsg('','');setScanMsg('','');setBackupMsg('','');settingsOpen=true;panelEl.hidden=false;hideBars();renderSeqs();$('btnClose').focus();}
 function closeSettings(){hideQr();stopScan();$('linkBox').hidden=true;cancelRec();settingsOpen=false;panelEl.hidden=true;paintNotes();}
 $('btnSettings').addEventListener('click',openSettings);
 $('btnClose').addEventListener('click',closeSettings);
@@ -1420,15 +1426,18 @@ function openPiece(e){
 }
 function plainCopy(r,title){
   var now=Date.now();
-  return {id:now,title:title,created:now,bpm:r.bpm,meter:r.meter||4,notes:JSON.parse(JSON.stringify(r.notes)),pedal:JSON.parse(JSON.stringify(r.pedal||[]))};
+  var c={id:now,title:title,created:now,bpm:r.bpm,meter:r.meter||4,notes:JSON.parse(JSON.stringify(r.notes)),pedal:JSON.parse(JSON.stringify(r.pedal||[]))};
+  if(r.grid)c.grid=r.grid;
+  return c;
 }
 function duplicateRec(r){
   var c=plainCopy(r,r.title+' Kopie');putRecording(c);selId='r'+c.id;renderLib();
 }
 function mergeRecs(a,b){
-  var Ta=transcribe(a,prefs.grid),Tb=transcribe(b,prefs.grid),beat=60000/a.bpm,scale=b.bpm/a.bpm,offset=Ta.bars*Ta.per*beat;
+  var Ta=transcribe(a,gridOf(a)),Tb=transcribe(b,gridOf(b)),beat=60000/a.bpm,scale=b.bpm/a.bpm,offset=Ta.bars*Ta.per*beat;
   function shift(t){return Math.round((t-Tb.shift)*scale+offset);}
   var c=plainCopy(a,a.title+' + '+b.title);
+  if(a.grid||b.grid)c.grid=Math.min(gridOf(a),gridOf(b));
   c.notes=c.notes.concat(b.notes.map(function(o){return {n:o.n,v:o.v,t:shift(o.t),d:Math.round(o.d*scale)};}));
   c.pedal=c.pedal.concat((b.pedal||[]).map(function(p){return {t:shift(p.t),v:p.v};}));
   return c;
@@ -1790,7 +1799,7 @@ function linkSteps(T){
   return steps;
 }
 function buildGrand(){
-  var T=transcribe(lesson.rec,prefs.grid),unit=15,left=70,barLen=T.barLen,L=prefs.lbl/100;
+  var T=transcribe(lesson.rec,gridOf(lesson.rec)),unit=15,left=70,barLen=T.barLen,L=prefs.lbl/100;
   var m=T.treble.reduce(function(a,t){return Math.max(a,t.midis?t.midis.length:0);},1),n1=96+10*L;
   recSteps=linkSteps(T);
   function x(q){return left+q*unit+Math.floor(q/barLen)*20;}
@@ -1920,7 +1929,7 @@ function editNotes(fn){
 }
 function moveTime(dir){
   editNotes(function(r){
-    var o=r.notes[sel],step=60000/r.bpm/4*prefs.grid,nt=o.t+dir*step;
+    var o=r.notes[sel],step=60000/r.bpm/4*gridOf(r),nt=o.t+dir*step;
     if(Math.round((nt-grand.T.shift)/step)<0)return false;
     o.t=Math.round(nt);
   });
@@ -1935,7 +1944,7 @@ function lenName(l){return LEN_NAMES[l]||String(l/4).replace('.',',')+' Schläge
 function shownLen(it){return (it.staff==='r'?grand.T.treble:grand.T.bass).reduce(function(a,t){return a+(t.midis&&t.q0===it.q?t.len:0);},0);}
 function changeLen(dir){
   var it=nbItem(sel);if(!it)return;
-  var T=grand.T,g=prefs.grid,cur=shownLen(it),steps=VALUES.filter(function(v){return v%g===0;}).reverse(),to,note='';
+  var T=grand.T,g=gridOf(lesson.rec),cur=shownLen(it),steps=VALUES.filter(function(v){return v%g===0;}).reverse(),to,note='';
   for(var k=32;k<=16*T.bars+16;k+=16)steps.push(k);
   if(dir<0)to=steps.filter(function(v){return v<cur;}).pop();
   else{
@@ -2464,7 +2473,7 @@ async function micAnalyse(){
 function micResult(){
   micStage('micDone');
   $('micFound').textContent=micRaw.notes.length+(micRaw.notes.length===1?' Ton':' Töne')+' erkannt. '+(micRaw.saved?'Wähle das passende Tempo.':micRaw.given?'Das Tempo ist das vom Lichttakt.':'Das Tempo ist geschätzt.');
-  $('micBpm').value=micRaw.bpm;$('micMeter').value=micRaw.meter;$('micGrid').value=prefs.grid;micBpmShow();$('btnMicMake').focus();
+  $('micBpm').value=micRaw.bpm;$('micMeter').value=micRaw.meter;$('micGrid').value=micRaw.grid||prefs.grid;micBpmShow();$('btnMicMake').focus();
 }
 /* Typische Fehler der Erkennung: Geräusche beim Hinlegen des Geräts, ein leises kurzes Echo eine Oktave höher
    und ein Einsatz, der in zwei Stücke zerfällt. */
@@ -2511,9 +2520,9 @@ function straighten(notes,bpm,grid){
 }
 function makeMic(){
   var bpm=+$('micBpm').value,meter=+$('micMeter').value,grid=+$('micGrid').value,old=micRaw.id&&recordings.filter(function(r){return r.id===micRaw.id;})[0];
-  micRaw.bpm=bpm;micRaw.meter=meter;prefs.grid=grid;savePrefs();applyPrefs();
+  micRaw.bpm=bpm;micRaw.meter=meter;micRaw.grid=grid;
   var num=recordings.reduce(function(m,r){var x=/^Mikrofon (\d+)$/.exec(r.title);return x?Math.max(m,+x[1]):m;},0)+1,now=Date.now();
-  var r={id:old?old.id:now,title:old?old.title:'Mikrofon '+num,created:old?old.created:now,bpm:bpm,meter:meter,source:'mikrofon',notes:straighten(micRaw.notes,bpm,grid),pedal:[]};
+  var r={id:old?old.id:now,title:old?old.title:'Mikrofon '+num,created:old?old.created:now,bpm:bpm,meter:meter,grid:grid,source:'mikrofon',notes:straighten(micRaw.notes,bpm,grid),pedal:[]};
   var kept=putRecording(r);
   micRaw.id=r.id;freshRec=micRaw.saved?null:r.id;closeMic();showPractice();openRec(r);
   say(kept?'right':'wrong',kept?r.title+' als Noten':r.title+' ist nicht dauerhaft gespeichert',kept?'Tippe eine Note an, um sie zu korrigieren.':'Dieser Browser erlaubt hier keinen Speicher.');
@@ -2525,7 +2534,7 @@ $('btnMicClose').addEventListener('click',closeMic);
 $('btnMicRetry').addEventListener('click',micAnalyse);
 $('btnMicMake').addEventListener('click',makeMic);
 function reopenMic(){if(!micRaw||recState)return;stopDemo();micOpen=true;$('mic').hidden=false;micResult();}
-function retimeRec(r){micRaw={id:r.id,saved:true,notes:JSON.parse(JSON.stringify(r.notes)),bpm:r.bpm,meter:r.meter||4};reopenMic();}
+function retimeRec(r){micRaw={id:r.id,saved:true,notes:JSON.parse(JSON.stringify(r.notes)),bpm:r.bpm,meter:r.meter||4,grid:r.grid};reopenMic();}
 $('btnRecTempo').addEventListener('click',reopenMic);
 $('micLight').addEventListener('change',micBpmShow);
 [$('micBpm'),$('micLightBpm')].forEach(function(e){e.addEventListener('input',micBpmShow);});
@@ -2607,7 +2616,7 @@ function lessonAsRec(l){
 }
 function pieceAsRec(){return isRec()?lesson.rec:lessonAsRec(lesson);}
 function describePiece(r){
-  var T=transcribe(r,prefs.grid);
+  var T=transcribe(r,gridOf(r));
   return JSON.stringify({titel:r.title,tempo:r.bpm,takt:T.per+'/4',takte:T.bars,noten:T.items.map(function(o){return [o.n,o.q/4,o.len/4];})});
 }
 function proposalNotes(p,beatMs,offsetBeats){
@@ -2621,7 +2630,7 @@ function proposalNotes(p,beatMs,offsetBeats){
 }
 function proposalRecs(p,doc){
   var base=doc.base,join=!!base&&p.kind==='fortsetzung',bpm=base?base.bpm:prefs.bpm,meter=base?(base.meter||4):prefs.meter,beat=60000/bpm,offset=0;
-  if(join){var T=transcribe(base,prefs.grid);offset=T.bars*T.per;}
+  if(join){var T=transcribe(base,gridOf(base));offset=T.bars*T.per;}
   function make(id,title,notes){return {id:id,title:title,bpm:bpm,meter:meter,created:id,source:'claude',chatKey:doc.key,pedal:[],notes:notes};}
   return {join:join,
     solo:make(p.id+1,p.title,proposalNotes(p,beat,0)),

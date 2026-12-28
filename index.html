@@ -459,6 +459,8 @@ html.fs .stats dd{font-size:1.125rem}
         <button class="primary" id="btnKeySave" type="button">Speichern</button>
         <button id="btnKeyTest" type="button">Verbindung prüfen</button>
         <button id="btnKeyDel" type="button">Entfernen</button>
+        <button id="btnKeyQr" type="button">QR-Code fürs Handy</button>
+        <button id="btnKeyScan" type="button">QR-Code scannen</button>
       </div>
       <p class="msg" id="keyMsg" role="status"></p>
       <div class="field-row">
@@ -2098,9 +2100,9 @@ async function linkKey(code,salt){
   var base=await crypto.subtle.importKey('raw',new TextEncoder().encode(code),'PBKDF2',false,['deriveKey']);
   return crypto.subtle.deriveKey({name:'PBKDF2',salt:salt,iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
-async function packLink(code){
+async function packLink(code,data){
   var salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
-  var plain=new TextEncoder().encode(JSON.stringify({r:syncRepo,t:ghToken,k:apiKey}));
+  var plain=new TextEncoder().encode(JSON.stringify(data));
   var enc=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:iv},await linkKey(code,salt),plain)),all=new Uint8Array(28+enc.length);
   all.set(salt);all.set(iv,16);all.set(enc,28);
   return toB64(all);
@@ -2110,23 +2112,28 @@ async function openLink(data,code){
   var plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:all.slice(16,28)},await linkKey(code,all.slice(0,16)),all.slice(28));
   return JSON.parse(new TextDecoder().decode(plain));
 }
-function hideQr(){clearTimeout(linkTimer);$('qrBox').hidden=true;$('qrArt').textContent='';$('qrCode').textContent='';$('btnQr').textContent='QR-Code fürs Handy';}
-$('btnQr').addEventListener('click',async function(){
-  if(!$('qrBox').hidden){hideQr();return;}
-  if(!ghToken||!syncRepo)return;
+function hideQr(){clearTimeout(linkTimer);$('qrBox').hidden=true;$('qrArt').textContent='';$('qrCode').textContent='';$('btnQr').textContent=$('btnKeyQr').textContent='QR-Code fürs Handy';}
+async function showQr(btn,data,note){
+  var same=!$('qrBox').hidden&&btn.closest('section').contains($('qrBox'));
+  hideQr();if(same)return;
+  btn.closest('section').appendChild($('qrBox'));
   var code=Array.from(crypto.getRandomValues(new Uint8Array(8))).map(function(b){return CODE_CHARS[b&31];}).join('');
-  this.disabled=true;
+  btn.disabled=true;
   try{
-    var url=location.origin+location.pathname+LINK_MARK+await packLink(code),q=qrcode(0,'L');
+    var url=location.origin+location.pathname+LINK_MARK+await packLink(code,data),q=qrcode(0,'L');
     q.addData(url,'Byte');q.make();
     $('qrArt').innerHTML=q.createSvgTag({cellSize:4,margin:16,scalable:true});
     $('qrCode').textContent=code.slice(0,4)+' '+code.slice(4);
-    $('qrKey').textContent=apiKey?'Übertragen werden Repository, Token und API-Schlüssel.':'Übertragen werden Repository und Token. Ein API-Schlüssel ist in diesem Browser nicht gespeichert.';
-    $('qrBox').hidden=false;this.textContent='QR-Code ausblenden';
+    $('qrKey').textContent=note;
+    $('qrBox').hidden=false;btn.textContent='QR-Code ausblenden';
     clearTimeout(linkTimer);linkTimer=setTimeout(hideQr,300000);
     $('qrBox').scrollIntoView({block:'nearest'});
-  }finally{this.disabled=false;}
+  }finally{btn.disabled=false;}
+}
+$('btnQr').addEventListener('click',function(){
+  if(ghToken&&syncRepo)showQr(this,{r:syncRepo,t:ghToken,k:apiKey},apiKey?'Übertragen werden Repository, Token und API-Schlüssel.':'Übertragen werden Repository und Token. Ein API-Schlüssel ist in diesem Browser nicht gespeichert.');
 });
+$('btnKeyQr').addEventListener('click',function(){if(apiKey)showQr(this,{k:apiKey},'Übertragen wird nur der API-Schlüssel.');});
 function setLinkMsg(kind,text){var el=$('linkMsg');el.className='msg '+kind;el.textContent=text;}
 function takeLink(){
   if(location.hash.indexOf(LINK_MARK)!==0)return;
@@ -2146,11 +2153,12 @@ $('linkForm').addEventListener('submit',async function(e){
   try{d=await openLink(linkData,code);}catch(x){d=null;}
   if(!d){$('btnLink').disabled=false;setLinkMsg('err','Der Code passt nicht zu diesem QR-Code.');return;}
   if(d.k){apiKey=d.k;try{localStorage.setItem(KEY_NAME,apiKey);}catch(x){}showKey();}
-  var err=await connectSync(d.r,d.t);
+  /* Schon gleich verbunden: nichts neu einrichten */
+  var fresh=!!d.r&&!(d.r===syncRepo&&d.t===ghToken),err=fresh?await connectSync(d.r,d.t):'';
   $('btnLink').disabled=false;
   if(err){setLinkMsg('err',err);return;}
   linkData='';$('linkForm').hidden=true;
-  setLinkMsg('ok','Verbunden mit '+d.r+(d.k?', der API-Schlüssel ist übernommen.':'.')+' Hast du eine Sicherung aus der alten App, lade sie jetzt weiter unten.');
+  setLinkMsg('ok',(d.k?'Der API-Schlüssel ist übernommen. ':'')+(fresh?'Verbunden mit '+d.r+'. Hast du eine Sicherung aus der alten App, lade sie jetzt weiter unten.':d.r?'Der Abgleich war bereits verbunden.':''));
 });
 window.addEventListener('hashchange',takeLink);
 /* Scannen in der App: Chrome auf Android liest QR-Codes selbst, sonst hilft jsqr.js aus */
@@ -2177,16 +2185,16 @@ async function qrReader(){
     return r?r.data:'';
   };
 }
-async function startScan(){
+async function startScan(fail){
   stopScan();var run=scanRun,v=$('scanVideo'),stream;
   $('linkBox').hidden=true;
   try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'environment',width:{ideal:1920},height:{ideal:1080}}});}
   catch(e){
-    setSyncMsg('err',e.name==='NotAllowedError'?'Der Kamerazugriff ist blockiert. Erlaube ihn in Chrome über das Symbol links neben der Adresse.':e.name==='NotFoundError'?'Dieses Gerät hat keine Kamera.':'Die Kamera lässt sich nicht öffnen.');
+    fail('err',e.name==='NotAllowedError'?'Der Kamerazugriff ist blockiert. Erlaube ihn in Chrome über das Symbol links neben der Adresse.':e.name==='NotFoundError'?'Dieses Gerät hat keine Kamera.':'Die Kamera lässt sich nicht öffnen.');
     return;
   }
   if(run!==scanRun||!settingsOpen){stream.getTracks().forEach(function(t){t.stop();});return;}
-  scanStream=stream;v.srcObject=stream;$('scan').hidden=false;$('btnScanStop').focus();paintSync();
+  scanStream=stream;v.srcObject=stream;$('scan').hidden=false;$('btnScanStop').focus();paintSync();setKeyMsg('','');
   try{
     await v.play();
     var read=await qrReader();
@@ -2198,10 +2206,11 @@ async function startScan(){
       if(at>=0){stopScan();askCode(text.slice(at+LINK_MARK.length));return;}
       await new Promise(function(ok){setTimeout(ok,150);});
     }
-  }catch(e){if(run===scanRun){stopScan();setSyncMsg('err','Der QR-Code lässt sich hier nicht lesen. Scanne ihn mit der Kamera-App.');}}
+  }catch(e){if(run===scanRun){stopScan();fail('err','Der QR-Code lässt sich hier nicht lesen. Scanne ihn mit der Kamera-App.');}}
 }
-$('btnScan').hidden=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
-$('btnScan').addEventListener('click',startScan);
+$('btnScan').hidden=$('btnKeyScan').hidden=!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
+$('btnScan').addEventListener('click',function(){startScan(setSyncMsg);});
+$('btnKeyScan').addEventListener('click',function(){startScan(setKeyMsg);});
 $('btnScanStop').addEventListener('click',stopScan);
 document.addEventListener('visibilitychange',function(){if(document.hidden)stopScan();});
 
@@ -2209,7 +2218,7 @@ document.addEventListener('visibilitychange',function(){if(document.hidden)stopS
 var API_URL='https://api.anthropic.com/v1/messages',KEY_NAME='tastenweg-key';
 var apiKey='';try{apiKey=localStorage.getItem(KEY_NAME)||'';}catch(e){}
 function setKeyMsg(kind,text){var el=$('keyMsg');el.className='msg '+kind;el.textContent=text;}
-function showKey(){$('optKey').value='';$('optKey').placeholder=apiKey?'Schlüssel ist gespeichert':'sk-ant-…';$('btnKeyDel').hidden=!apiKey;$('btnKeyTest').hidden=!apiKey;}
+function showKey(){$('optKey').value='';$('optKey').placeholder=apiKey?'Schlüssel ist gespeichert':'sk-ant-…';$('btnKeyDel').hidden=!apiKey;$('btnKeyTest').hidden=!apiKey;$('btnKeyQr').hidden=!apiKey;hideQr();}
 $('btnKeySave').addEventListener('click',function(){
   var v=$('optKey').value.trim();
   if(!v){setKeyMsg('err','Füge zuerst deinen Schlüssel ein.');return;}

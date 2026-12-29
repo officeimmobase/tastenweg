@@ -171,6 +171,8 @@ html[data-view="keys"] .kb{height:clamp(170px,46vh,340px)}
 .n.cur{color:var(--brass)}
 .n.ok{color:var(--good)}
 .n.miss{color:var(--bad)}
+.hush{opacity:.3}
+.hands button[aria-pressed="true"]{border-color:var(--brass);box-shadow:inset 0 -3px 0 var(--brass);font-weight:700}
 .n .tm{display:none}
 .n.late .tm{display:block}
 .say{min-height:3.1em;display:flex;flex-direction:column;justify-content:center}
@@ -392,6 +394,11 @@ html.fs .stats dd{font-size:1.125rem}
         <button class="primary" id="btnDemo" type="button">Play</button>
         <button id="btnFwd" type="button" aria-label="Eine Note vor">Vor ›</button>
         <button id="btnReset" type="button">Von vorn</button>
+      </div>
+      <div class="grp hands" id="hands" role="group" aria-label="Welchen Schlüssel üben" hidden>
+        <button type="button" data-hand="b" title="Beide Schlüssel üben">Beide</button>
+        <button type="button" data-hand="r" aria-label="Nur Violinschlüssel üben" title="Nur Violinschlüssel üben"><span class="nb-clef">𝄞</span></button>
+        <button type="button" data-hand="l" aria-label="Nur Bassschlüssel üben" title="Nur Bassschlüssel üben"><span class="nb-clef">𝄢</span></button>
       </div>
       <div class="grp" role="group" aria-label="Werkzeuge">
         <button id="btnRef" type="button">Referenzlinie</button>
@@ -771,6 +778,8 @@ function saveBest(){try{localStorage.setItem('tastenweg-best',JSON.stringify(bes
 function $(id){return document.getElementById(id);}
 var scoreEl=$('score'),kbEl=$('kb'),sayEl=$('say'),hintEl=$('hint'),statusEl=$('status');
 var lesson=LESSONS[0],pos=0,wrong=[],times=[],done=false,keys={},noteEls=[],noteXs=[],playX=0,grand=null,recSteps=[],stepEls=[],got=[],gotAt=0,navigated=false;
+/* Welcher Schlüssel geübt wird: b beide, r nur Violinschlüssel, l nur Bassschlüssel. recSteps enthält nur dessen Töne. */
+var only='b';
 function isRec(){return lesson.kind==='rec';}
 function pieceNotes(){return isRec()?lesson.rec.notes.map(function(o){return o.n;}):lesson.notes.map(function(o){return o.midi;});}
 var showNames=true,showKeys=true;
@@ -792,8 +801,8 @@ function refOutside(){
   return y<6||y>116;
 }
 function buildScore(){
-  if(isRec()){buildGrand();return;}
-  grand=null;recSteps=[];stepEls=[];
+  if(isRec()){buildGrand();paintHands();return;}
+  $('hands').hidden=true;grand=null;recSteps=[];stepEls=[];
   var bass=lesson.clef==='bass',bottom=80,base=bass?18:30;
   function dia(n){var oct=Math.floor(n/12)-1,st=SEMI.indexOf(n%12);return oct*7+st;}
   var L=prefs.lbl/100,x=70,xs=[],acc=0,bars=[];
@@ -923,7 +932,7 @@ function noteOpened(l){
 function load(l){
   noteOpened(l);
   if(recState)stopRecord();
-  stopDemo();if(lesson!==l){undoStack=[];}if(freshRec&&!(l.kind==='rec'&&l.rec.id===freshRec))freshRec=null;nbHide();lesson=l;playX=0;buildScore();buildKeys();reset();paintPieceBar();
+  stopDemo();if(lesson!==l){undoStack=[];}if(freshRec&&!(l.kind==='rec'&&l.rec.id===freshRec))freshRec=null;nbHide();if(lesson.id!==l.id)only='b';lesson=l;playX=0;buildScore();buildKeys();reset();paintPieceBar();
 }
 function reset(){
   stopDemo();recent=[];pos=0;done=false;got=[];navigated=false;wrong=(isRec()?recSteps:lesson.notes).map(function(){return 0;});times=[];
@@ -931,6 +940,27 @@ function reset(){
   paintNotes();paintNext();
   if(isRec()){if(!recSteps.length){done=true;say('',lesson.title,'Dieses Stück enthält keine Noten.');return;}say('',lesson.title+': Beginne mit '+chordName(recSteps[0].midis),startHint());return;}
   say('',lesson.title+': Beginne mit '+shortName(lesson.notes[0].midi),startHint()+' '+lesson.tip);
+}
+/* Töne des grauen Schlüssels, die rund um die aktuelle Stelle stehen: mitspielen ist erlaubt */
+function hushed(n){
+  if(only==='b')return false;
+  var a=pos?recSteps[pos-1].q:-1,b=pos+1<recSteps.length?recSteps[pos+1].q:Infinity;
+  return grand.T.items.some(function(o){return o.n===n&&o.staff!==only&&o.q>=a&&o.q<=b;});
+}
+function paintHands(){
+  var two=['r','l'].every(function(h){return grand.T.items.some(function(o){return o.staff===h;});});
+  $('hands').hidden=!two;
+  [].forEach.call($('hands').children,function(b){b.setAttribute('aria-pressed',b.dataset.hand===only?'true':'false');});
+}
+function setOnly(h){
+  if(h===only||!isRec()||recState)return;
+  var playing=demoTimers.length>0,q=pos&&!done&&recSteps[pos]?recSteps[pos].q:0;
+  nbHide();stopDemo();only=h;keepScroll(buildScore);reset();
+  if(q){
+    while(pos+1<recSteps.length&&recSteps[pos].q<q)pos++;
+    navigated=pos>0;paintNotes();paintNext();promptNext();
+  }
+  if(playing)startPlay();
 }
 function pressChord(n){
   var st=recSteps[pos];
@@ -941,7 +971,7 @@ function pressChord(n){
       if(pos>=recSteps.length){finish();return;}
       promptNext();sayEl.classList.add('right');
     }
-  }else{
+  }else if(!hushed(n)){
     wrong[pos]++;
     say('wrong','Das war '+shortName(n)+'. Gesucht: '+chordName(st.midis)+'.',stepHands(st));
   }
@@ -982,9 +1012,9 @@ function finish(){
   $('rEven').textContent=r.evenPct+' %';
   $('rBpm').textContent=r.bpm+' BPM';
   var pct=Math.round(r.first/r.count*100),prev=best[lesson.id]||0;
-  if(pct>prev){best[lesson.id]=pct;saveBest();}
+  if(only==='b'&&pct>prev){best[lesson.id]=pct;saveBest();}
   var next=r.wrong===0&&r.evenPct>=80;
-  $('rNote').textContent=next?'Das sitzt. Du kannst zur nächsten Übung wechseln.':(r.wrong?'Übe die roten Stellen einzeln und spiele sie dann im Zusammenhang.':'Die Töne stimmen. Spiele jetzt langsamer und zähle die Schläge mit.');
+  $('rNote').textContent=next?(only==='b'?'Das sitzt. Du kannst zur nächsten Übung wechseln.':'Das sitzt. Übe jetzt den anderen Schlüssel oder beide zusammen.'):(r.wrong?'Übe die roten Stellen einzeln und spiele sie dann im Zusammenhang.':'Die Töne stimmen. Spiele jetzt langsamer und zähle die Schläge mit.');
   say('right',lesson.title+' geschafft',r.first+' von '+r.count+' Noten sofort richtig. „Von vorn“ startet die Übung neu.');
 }
 /* ---------- Eingang vom Piano ---------- */
@@ -1133,7 +1163,10 @@ function clearLate(){stepGroups().forEach(function(els){els.forEach(function(el)
 function startPlay(){
   navigated=true;
   $('btnDemo').textContent='Pause';
-  playRec(pieceAsRec(),false,stepTimes()[pos]||0);
+  if(!isRec()){playRec(pieceAsRec(),false,stepTimes()[pos]||0);return;}
+  /* Auswahl nach der Stelle in den Noten, nicht nach der Zeit: ein etwas zu früh gespielter Ton gehört trotzdem dazu */
+  var r=lesson.rec,q=recSteps[pos].q,notes=grand.T.items.filter(function(o){return o.q>=q&&(only==='b'||o.staff===only);}).map(function(o){return r.notes[o.i];});
+  playRec({notes:notes,pedal:r.pedal},false,pos?Math.min.apply(null,notes.map(function(o){return o.t;})):0);
 }
 function demo(){
   if(demoTimers.length){stopDemo();paintNotes();paintNext();if(!done)promptNext();return;}
@@ -1173,6 +1206,7 @@ function up(e){var n=pointers[e.pointerId];if(n===undefined)return;delete pointe
 kbEl.addEventListener('pointerup',up);kbEl.addEventListener('pointercancel',up);
 $('btnBle').addEventListener('click',connectBle);
 $('btnReset').addEventListener('click',reset);
+[].forEach.call($('hands').children,function(b){b.addEventListener('click',function(){setOnly(b.dataset.hand);});});
 $('btnDemo').addEventListener('click',demo);
 holdButton($('btnPrev'),function(){navigate(-1);});
 holdButton($('btnFwd'),function(){navigate(1);});
@@ -1811,8 +1845,9 @@ function transcribe(r,grid,more){
   return {items:items,u:u,shift:shift,per:per,barLen:barLen,bars:bars,treble:staffTokens(ri,bars,barLen,g),bass:staffTokens(le,bars,barLen,g)};
 }
 function linkSteps(T){
-  var map={};
+  var map={},use=[only!=='l',only!=='r'];
   [T.treble,T.bass].forEach(function(list,li){
+    if(!use[li])return;
     var prev=null;
     list.forEach(function(t){
       if(t.midis&&!(prev&&prev.tie)){var e=map[t.q]||(map[t.q]={q:t.q,midis:[],rh:[],lh:[]});t.midis.forEach(function(n){if(e.midis.indexOf(n)<0)e.midis.push(n);(li?e.lh:e.rh).push(n);});}
@@ -1822,7 +1857,8 @@ function linkSteps(T){
   var steps=Object.keys(map).map(Number).sort(function(a,b){return a-b;}).map(function(q){return map[q];});
   steps.forEach(function(st,i){st.midis.sort(function(a,b){return a-b;});st.beats=i+1<steps.length?(steps[i+1].q-st.q)/4:1;});
   var index={};steps.forEach(function(st,i){index[st.q]=i;});
-  [T.treble,T.bass].forEach(function(list){
+  [T.treble,T.bass].forEach(function(list,li){
+    if(!use[li])return;
     var prev=null;
     list.forEach(function(t){
       if(!t.midis){prev=null;return;}
@@ -1835,18 +1871,20 @@ function linkSteps(T){
 function buildGrand(){
   var T=transcribe(lesson.rec,gridOf(lesson.rec),insMore),unit=15,left=70,barLen=T.barLen,L=prefs.lbl/100;
   var m=T.treble.reduce(function(a,t){return Math.max(a,t.midis?t.midis.length:0);},1),n1=96+10*L;
+  if(only!=='b'&&!T.items.some(function(o){return o.staff===only;}))only='b';
   recSteps=linkSteps(T);
+  function hush(h,s){return only==='b'||only===h?s:'<g class="hush">'+s+'</g>';}
   function x(q){return left+q*unit+Math.floor(q/barLen)*20;}
   var w=x(T.bars*barLen)+6,b1=80,b2=Math.max(180,Math.round(n1+(m-1)*10*L+62)),minY=30,maxY=b2+10,marks=[54];
   for(var mb=1;mb<T.bars;mb++)marks.push(x(mb*barLen)-34);
   var refUp=prefs.ref>=60,h=prefs.ref===null?'':refBand(refUp?b1:b2,refUp?30:18,w,marks);
   if(prefs.ref!==null){var ry=(refUp?b1:b2)-(diaOf(prefs.ref)-(refUp?30:18))*5;minY=Math.min(minY,ry-8);maxY=Math.max(maxY,ry+8);}
   function staff(bottom){var o='';for(var i=0;i<5;i++)o+='<line x1="6" x2="'+(w-8)+'" y1="'+(bottom-i*10)+'" y2="'+(bottom-i*10)+'"/>';return o;}
-  h+='<g class="staff">'+staff(b1)+staff(b2)+'<line x1="6" x2="6" y1="40" y2="'+b2+'"/>';
+  h+='<g class="staff">'+hush('r',staff(b1))+hush('l',staff(b2))+'<line x1="6" x2="6" y1="40" y2="'+b2+'"/>';
   for(var b=1;b<T.bars;b++){var bx=x(b*barLen)-18;h+='<line x1="'+bx+'" x2="'+bx+'" y1="40" y2="'+b2+'"/>';}
   h+='<line x1="'+(w-14)+'" x2="'+(w-14)+'" y1="40" y2="'+b2+'"/><line x1="'+(w-9)+'" x2="'+(w-9)+'" y1="40" y2="'+b2+'" style="stroke-width:3;stroke:var(--ink)"/></g>';
-  h+='<text class="clef" x="10" y="78">𝄞</text><text class="clef" x="10" y="'+(b2-8)+'">𝄢</text>';
-  [[58,78],[b2-22,b2-2]].forEach(function(p){h+='<text class="ts" x="44" y="'+p[0]+'">'+T.per+'</text><text class="ts" x="50" y="'+p[1]+'">4</text>';});
+  h+=hush('r','<text class="clef" x="10" y="78">𝄞</text>')+hush('l','<text class="clef" x="10" y="'+(b2-8)+'">𝄢</text>');
+  [[58,78],[b2-22,b2-2]].forEach(function(p,i){h+=hush(i?'l':'r','<text class="ts" x="44" y="'+p[0]+'">'+T.per+'</text><text class="ts" x="50" y="'+p[1]+'">4</text>');});
   function drawStaff(tokens,bottom,base,mid,nameY){
     var alters={},lastBar=-1,prev=null,o='';
     tokens.forEach(function(t){
@@ -1886,8 +1924,8 @@ function buildGrand(){
     });
     return o;
   }
-  h+=drawStaff(T.treble,b1,30,34,n1);
-  h+=drawStaff(T.bass,b2,18,22,b2+18+10*L);
+  h+=hush('r',drawStaff(T.treble,b1,30,34,n1));
+  h+=hush('l',drawStaff(T.bass,b2,18,22,b2+18+10*L));
   h+='<line class="ph" id="ph" x1="'+(x(0)-9)+'" x2="'+(x(0)-9)+'" y1="34" y2="'+(b2+6)+'"/>';
   var y0=minY-6,H=maxY+6-y0;
   scoreEl.innerHTML='<svg viewBox="0 '+y0+' '+w+' '+H+'" style="aspect-ratio:'+w+'/'+H+';width:auto;max-width:none;--l:'+L+';--k:'+(H/120).toFixed(3)+'" role="img" aria-label="Noten der Aufnahme '+esc(lesson.title)+'">'+h+'</svg>';
@@ -3266,7 +3304,7 @@ $('tabPractice').addEventListener('click',showPractice);
 $('projForm').addEventListener('submit',function(e){e.preventDefault();startProject($('projInput').value,'projects');$('projInput').value='';});
 
 
-window.Tastenweg={handWindow:handWindow,parseBleMidi:parseBleMidi,scoreRun:scoreRun,transcribe:transcribe,toMidi:toMidi,leadNotes:leadNotes,handleMidi:handleMidi,lessons:LESSONS,state:function(){return {pos:pos,wrong:wrong.slice(),demo:demoTimers.length>0,seq:prefs.seq,zoom:prefs.zoom,libOpen:libOpen,query:query.slice(),selId:selId,piece:lesson.title,recState:recState,recordings:recordings,chat:chatDoc&&chatDoc.log,home:homeOpen,chatTitle:chatDoc&&chatDoc.title,proj:projOpen,tab:(document.querySelector('.tabs [aria-current]')||{}).id,chats:Object.keys(chats),key:!!apiKey,steps:recSteps.length,done:done};},restore:restoreBackup,backup:backupData,sync:syncNow};
+window.Tastenweg={handWindow:handWindow,parseBleMidi:parseBleMidi,scoreRun:scoreRun,transcribe:transcribe,toMidi:toMidi,leadNotes:leadNotes,handleMidi:handleMidi,lessons:LESSONS,state:function(){return {pos:pos,wrong:wrong.slice(),demo:demoTimers.length>0,seq:prefs.seq,zoom:prefs.zoom,libOpen:libOpen,query:query.slice(),selId:selId,piece:lesson.title,recState:recState,recordings:recordings,chat:chatDoc&&chatDoc.log,home:homeOpen,chatTitle:chatDoc&&chatDoc.title,proj:projOpen,tab:(document.querySelector('.tabs [aria-current]')||{}).id,chats:Object.keys(chats),key:!!apiKey,steps:recSteps.length,done:done,only:only,next:recSteps[pos]&&recSteps[pos].midis.slice(),best:best['r'+(lesson.rec||{}).id]};},restore:restoreBackup,backup:backupData,sync:syncNow};
 window.gripsReady=true;
 var startKey=opened[0];
 load(LESSONS.filter(function(x){return 'l'+x.id===startKey;})[0]||LESSONS[0]);

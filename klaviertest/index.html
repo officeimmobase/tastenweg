@@ -15,30 +15,38 @@ pre{white-space:pre-wrap;margin:0;font:inherit;font-size:.9rem;max-height:240px;
 </style></head><body><main>
 <h1>Test: grosses Klaviermodell</h1>
 <p class="muted">Diese Seite prüft, ob das genauere Klaviermodell auf diesem Gerät läuft und wie lange es braucht. An deinen Stücken ändert sie nichts.</p>
-<section>
-  <h2>1. Läuft es hier?</h2>
-  <p>Beim ersten Mal werden rund 36 MB geladen, am besten im WLAN. Lass den Bildschirm an, bis das Ergebnis da ist.</p>
-  <button class="main" id="go">Test starten</button>
+<section id="own">
+  <h2>1. Am Klavier aufnehmen</h2>
+  <p>Leg das Handy neben das Klavier, tippe auf «Aufnahme starten» und spiel bis zu 60 Sekunden, am besten das Stück von «Mikrofon 3». Danach auf «Fertig» tippen. Der Ton bleibt auf diesem Gerät.</p>
+  <button class="main" id="rec">Aufnahme starten</button>
+  <p class="muted">Beim ersten Mal werden rund 36 MB geladen, am besten im WLAN. Lass den Bildschirm an, bis das Ergebnis da ist.</p>
   <div id="work" hidden><p id="what" role="status"></p><progress id="bar" max="1"></progress><p class="muted" id="clock"></p><button id="cpu" hidden>Ohne Grafikchip versuchen</button></div>
-  <div id="res" hidden><p class="big" id="resHead"></p><p id="resText"></p></div>
+  <div id="res" hidden><p class="big" id="resHead" role="status"></p><p id="resText"></p></div>
   <p class="bad" id="err" role="alert"></p>
 </section>
-<section id="own" hidden>
-  <h2>2. Mit deinem Klavier</h2>
-  <p>Nimm bis zu 60 Sekunden auf, am besten das gleiche Stück wie bei «Mikrofon 3». Der Ton bleibt auf diesem Gerät.</p>
-  <button id="rec">Aufnahme starten</button>
-</section>
 <section id="out" hidden>
-  <h2>Ergebnis</h2>
+  <h2>2. Ergebnis schicken</h2>
   <p>Kopiere das Ergebnis und schick es Claude im Projekt. Daraus lässt sich ein Stück machen und mit der heutigen Erkennung vergleichen.</p>
   <button class="main" id="copy">Ergebnis kopieren</button>
   <pre id="text"></pre>
+</section>
+<section>
+  <h2>Testklang ohne Klavier</h2>
+  <p class="muted">Hier wird nichts aufgenommen: Die Seite rechnet mit einem eingebauten Klang von 12 Sekunden und misst nur die Geschwindigkeit. Das hast du schon gemacht, du brauchst es nicht nochmals.</p>
+  <button id="go">Testklang rechnen</button>
 </section>
 <p class="muted"><a href="../">Zurück zu Tastenweg</a></p>
 </main><script>
 'use strict';
 var noGpu=false,stop=null;
 var $=function(i){return document.getElementById(i);},worker=null,busy=false,tick=0,lock=null,mic=null,NAMES=['C','Cis','D','Es','E','F','Fis','G','As','A','B','H'],lines=[];
+/* Bleibt nach einem Absturz oder Neuladen der Seite erhalten */
+var KEEP='tastenweg-klaviertest';
+function paint(){
+  $('text').textContent=lines.length?'Gerät: '+navigator.userAgent+', Speicher '+(navigator.deviceMemory||'?')+' GB, Kerne '+(navigator.hardwareConcurrency||'?')+'\n'+lines.join('\n'):'';
+  $('out').hidden=!lines.some(function(l){return /^(Klavier|Fehler|Abgebrochen)/.test(l);});$('copy').textContent='Ergebnis kopieren';
+}
+function note(l){lines.push(l);try{localStorage.setItem(KEEP,JSON.stringify(lines));}catch(e){}paint();}
 function name(n){return NAMES[n%12]+(Math.floor(n/12)-1);}
 /* Kurzes Stück aus Obertönen: C, G, Am, F je mit Bass. Es geht um die Rechenzeit, der Inhalt ist bekannt. */
 var CHORDS=[[48,64,67],[43,59,62],[45,60,64],[41,57,60],[48,64,67]];
@@ -67,42 +75,48 @@ async function run(audio){
 }
 function sec(ms){return (ms/1000).toFixed(1).replace('.',',');}
 function report(title,r,len){
-  lines.push(title+': '+sec(len)+' s Ton, '+sec(r.times.reduce(function(a,b){return a+b;},0))+' s gerechnet ('+(r.gpu?'Grafikchip':'Prozessor'+(r.why?', '+r.why:''))+'), Abschnitte '+r.times.map(sec).join(' / ')+' s, Vorbereitung '+sec(r.loadMs)+' s','Töne (Name@Beginn+Länge in ms, Lautstärke): '+r.notes.map(function(o){return name(o.n)+'@'+o.t+'+'+o.d+','+o.v;}).join(' '));
-  $('text').textContent='Gerät: '+navigator.userAgent+', Speicher '+(navigator.deviceMemory||'?')+' GB, Kerne '+(navigator.hardwareConcurrency||'?')+'\n'+lines.join('\n');$('out').hidden=false;
+  note(title+': '+sec(len)+' s Ton, '+sec(r.times.reduce(function(a,b){return a+b;},0))+' s gerechnet ('+(r.gpu?'Grafikchip':'Prozessor'+(r.why?', '+r.why:''))+'), Abschnitte '+r.times.map(sec).join(' / ')+' s, Vorbereitung '+sec(r.loadMs)+' s\nTöne (Name@Beginn+Länge in ms, Lautstärke): '+r.notes.map(function(o){return name(o.n)+'@'+o.t+'+'+o.d+','+o.v;}).join(' '));
 }
 $('go').addEventListener('click',async function(){
   if(busy)return;
   try{
     /* Zweimal rechnen: Beim ersten Mal richtet sich der Grafikchip noch ein */
     var r=await run(sample());if(r.gpu)r=await run(sample());
-    if(r.gpu&&hits(r)<12){lines.push('Grafikchip rechnet ungenau: '+hits(r)+' von 15 Tönen');noGpu=true;worker.terminate();worker=null;r=await run(sample());}
+    if(r.gpu&&hits(r)<12){note('Grafikchip rechnet ungenau: '+hits(r)+' von 15 Tönen');noGpu=true;worker.terminate();worker=null;r=await run(sample());}
     var per=r.times[r.times.length-1],min=per*5/1000,hit=hits(r);
     $('res').hidden=false;$('resHead').textContent='Es läuft auf diesem Gerät.';
-    $('resText').textContent='Eine Minute Musik braucht hier etwa '+Math.max(1,Math.round(min))+' Sekunden Rechenzeit. Gerechnet hat '+(r.gpu?'der Grafikchip':'der Prozessor')+'. Im Testklang wurden '+hit+' von 15 Tönen gefunden.';
-    report('Testklang',r,12000);$('own').hidden=!(navigator.mediaDevices&&window.MediaRecorder);
+    $('resText').textContent='Eine Minute Musik braucht hier etwa '+Math.max(1,Math.round(min))+' Sekunden Rechenzeit. Gerechnet hat '+(r.gpu?'der Grafikchip':'der Prozessor')+'. Im Testklang wurden '+hit+' von 15 Tönen gefunden. Nimm jetzt mit «Aufnahme starten» dein Klavier auf.';
+    report('Testklang',r,12000);
   }catch(e){fail(e);}
 });
 function hits(r){var hit=0;CHORDS.forEach(function(ns,c){ns.forEach(function(n){if(r.notes.some(function(o){return o.n===n&&Math.abs(o.t-500-c*2000)<120;}))hit++;});});return hit;}
-$('cpu').addEventListener('click',function(){noGpu=true;if(worker)worker.terminate();worker=null;lines.push('Grafikchip nach 90 s abgebrochen');stop(new Error('Der Grafikchip war zu langsam. Starte den Test nochmals, dann rechnet der Prozessor.'));});
-function fail(e){$('err').textContent='Es hat nicht geklappt: '+(e.message||e);lines.push('Fehler: '+(e.message||e));$('text').textContent='Gerät: '+navigator.userAgent+', Speicher '+(navigator.deviceMemory||'?')+' GB\n'+lines.join('\n');$('out').hidden=false;}
+$('cpu').addEventListener('click',function(){noGpu=true;if(worker)worker.terminate();worker=null;note('Grafikchip nach 90 s abgebrochen');stop(new Error('Der Grafikchip war zu langsam. Starte den Test nochmals, dann rechnet der Prozessor.'));});
+function fail(e){$('err').textContent='Es hat nicht geklappt: '+(e.message||e);note('Fehler: '+(e.message||e));}
 $('rec').addEventListener('click',async function(){
   if(mic){mic.stop();return;}
   if(busy)return;
   $('err').textContent='';
   try{
     var st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}),m=new MediaRecorder(st),parts=[],t0=Date.now();
-    mic=m;$('go').disabled=true;m.ondataavailable=function(e){parts.push(e.data);};
-    var timer=setInterval(function(){var s=Math.floor((Date.now()-t0)/1000);$('rec').textContent='Fertig ('+s+' s)';if(s>=60&&m.state==='recording')m.stop();},300);$('rec').textContent='Fertig (0 s)';
+    mic=m;$('go').disabled=true;$('res').hidden=true;var cut='';
+    try{lock=await navigator.wakeLock.request('screen');}catch(e){}
+    st.getTracks()[0].addEventListener('ended',function(){cut=' (Mikrofon vom Gerät beendet)';if(m.state==='recording')m.stop();});
+    m.ondataavailable=function(e){parts.push(e.data);};
+    var timer=setInterval(function(){var s=Math.floor((Date.now()-t0)/1000);$('rec').textContent='Nimmt auf: '+s+' von 60 s. Fertig';if(s>=60&&m.state==='recording')m.stop();},300);$('rec').textContent='Nimmt auf: 0 von 60 s. Fertig';
     m.onstop=async function(){
-      clearInterval(timer);mic=null;st.getTracks().forEach(function(t){t.stop();});$('rec').textContent='Nochmals aufnehmen';
+      clearInterval(timer);mic=null;if(lock){lock.release().catch(function(){});lock=null;}st.getTracks().forEach(function(t){t.stop();});$('rec').textContent='Nochmals aufnehmen';
       try{var b=await new OfflineAudioContext(1,1,44100).decodeAudioData(await new Blob(parts,{type:m.mimeType}).arrayBuffer()),a=new Float32Array(b.length);
         for(var c=0;c<b.numberOfChannels;c++){var d=b.getChannelData(c);for(var i=0;i<a.length;i++)a[i]+=d[i]/b.numberOfChannels;}
-        var len=b.duration*1000,r=await run(a);report('Klavier',r,len);
-        $('res').hidden=false;$('resHead').textContent=r.notes.length+' Töne erkannt.';$('resText').textContent='Das hat '+sec(r.times.reduce(function(x,y){return x+y;},0))+' Sekunden gedauert. Kopiere unten das Ergebnis.';
+        var len=b.duration*1000,top=0;for(var j=0;j<a.length;j++)top=Math.max(top,Math.abs(a[j]));
+        var pend='Abgebrochen: Klavieraufnahme von '+sec(len)+' s, lauteste Stelle '+Math.round(top*100)+' %, Auswertung nicht beendet';note(pend);
+        var r=await run(a);lines=lines.filter(function(l){return l!==pend;});report('Klavier'+cut+' (lauteste Stelle '+Math.round(top*100)+' %)',r,len);
+        $('res').hidden=false;$('resHead').textContent=r.notes.length+' Töne erkannt.';$('resText').textContent=(r.notes.length?'':'Geh näher ans Klavier und nimm nochmals auf. ')+'Das hat '+sec(r.times.reduce(function(x,y){return x+y;},0))+' Sekunden gedauert. Tippe unten auf «Ergebnis kopieren».';$('out').scrollIntoView({behavior:'smooth',block:'nearest'});
       }catch(e){fail(e);}
     };
     m.start();
   }catch(e){mic=null;$('go').disabled=false;fail(e.name==='NotAllowedError'?new Error('Das Mikrofon ist nicht freigegeben.'):e);}
 });
+try{lines=JSON.parse(localStorage.getItem(KEEP))||[];}catch(e){}paint();
+if(!(navigator.mediaDevices&&window.MediaRecorder)){$('rec').disabled=true;$('err').textContent='Dieser Browser kann hier nicht aufnehmen. Öffne die Seite in Chrome.';}
 $('copy').addEventListener('click',async function(){try{await navigator.clipboard.writeText($('text').textContent);$('copy').textContent='Kopiert';}catch(e){getSelection().selectAllChildren($('text'));$('copy').textContent='Markiert, bitte kopieren';}});
 </script></body></html>

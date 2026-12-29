@@ -169,7 +169,6 @@ html[data-view="keys"] .kb{height:clamp(170px,46vh,340px)}
 .n{color:var(--ink)}
 .n.cur{color:var(--brass)}
 .n.ok{color:var(--good)}
-.n.miss{color:var(--bad)}
 .n .tm{display:none}
 .n.late .tm{display:block}
 .say{min-height:3.1em;display:flex;flex-direction:column;justify-content:center}
@@ -203,7 +202,7 @@ html[data-view="keys"] .kb{height:clamp(170px,46vh,340px)}
 .stats dd{margin:0;font:700 1.375rem/1.2 var(--body);font-variant-numeric:tabular-nums lining-nums}
 .result p{margin:8px 0 0;color:var(--muted);font-size:.9375rem;max-width:65ch}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font-size:.8125rem;color:var(--muted)}
-.legend .a{color:var(--good);font-weight:700}.legend .b{color:var(--bad);font-weight:700}.legend .c{color:var(--warn);font-weight:700}
+.legend .a{color:var(--good);font-weight:700}.legend .c{color:var(--warn);font-weight:700}
 @media (max-width:460px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-height:480px) and (orientation:landscape){
   .piece-bar{display:none}
@@ -408,7 +407,7 @@ html.fs .stats dd{font-size:1.125rem}
       <div><dt>Dein Tempo</dt><dd id="rBpm">–</dd></div>
     </dl>
     <p id="rNote">Spiel die erste Note. Die Auswertung erscheint am Ende der Übung.</p>
-    <div class="legend"><span class="a">Grün: sofort richtig</span><span class="b">Rot: falsche Taste davor</span><span class="c">Bogen: Rhythmus ungleich</span></div>
+    <div class="legend"><span class="a">Grün: gespielt</span><span class="c">Bogen: Rhythmus ungleich</span></div>
   </section>
   </div>
 </div>
@@ -837,8 +836,8 @@ function paintNotes(){
   fitScore();
   stepGroups().forEach(function(els,i){
     var c='n';
-    if(i<pos)c+=times[i]===undefined?'':(wrong[i]?' miss':' ok');
-    else if(i===pos&&!done)c+=wrong[i]?' cur miss':' cur';
+    if(i<pos)c+=times[i]===undefined?'':' ok';
+    else if(i===pos&&!done)c+=' cur';
     els.forEach(function(el){el.setAttribute('class',c+(el.dataset.late?' late':''));});
   });
   if(isRec()&&grand&&!demoTimers.length&&recSteps.length){
@@ -939,7 +938,7 @@ function pressChord(n){
     }
   }else{
     wrong[pos]++;
-    say('wrong','Das war '+shortName(n)+'. Gesucht: '+chordName(st.midis)+'.',stepHands(st));
+    say('','Das war '+shortName(n)+'. Gesucht: '+chordName(st.midis)+'.',stepHands(st));
   }
   paintNotes();paintNext();
 }
@@ -954,7 +953,7 @@ function press(n){
   }else{
     wrong[pos]++;
     var octave=n%12===want.midi%12;
-    say('wrong','Das war '+(octave?noteName(n):shortName(n))+'. Gesucht ist '+(octave?noteName(want.midi):shortName(want.midi))+'.','Finger '+want.finger+' · '+lesson.hand);
+    say('','Das war '+(octave?noteName(n):shortName(n))+'. Gesucht ist '+(octave?noteName(want.midi):shortName(want.midi))+'.','Finger '+want.finger+' · '+lesson.hand);
   }
   paintNotes();paintNext();
 }
@@ -980,7 +979,7 @@ function finish(){
   var pct=Math.round(r.first/r.count*100),prev=best[lesson.id]||0;
   if(pct>prev){best[lesson.id]=pct;saveBest();}
   var next=r.wrong===0&&r.evenPct>=80;
-  $('rNote').textContent=next?'Das sitzt. Du kannst zur nächsten Übung wechseln.':(r.wrong?'Übe die roten Stellen einzeln und spiele sie dann im Zusammenhang.':'Die Töne stimmen. Spiele jetzt langsamer und zähle die Schläge mit.');
+  $('rNote').textContent=next?'Das sitzt. Du kannst zur nächsten Übung wechseln.':(r.wrong?'Spiele es noch einmal langsamer und achte auf die richtigen Töne.':'Die Töne stimmen. Spiele jetzt langsamer und zähle die Schläge mit.');
   say('right',lesson.title+' geschafft',r.first+' von '+r.count+' Noten sofort richtig. „Von vorn“ startet die Übung neu.');
 }
 /* ---------- Eingang vom Piano ---------- */

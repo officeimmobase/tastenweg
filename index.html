@@ -173,7 +173,9 @@ html[data-view="keys"] .kb{height:clamp(170px,46vh,340px)}
 .hush{opacity:.3}
 .loopband rect{fill:var(--brass-soft)}
 .loopband line{stroke:var(--brass);stroke-width:2.5}
-.hands button[aria-pressed="true"],#btnLoop[aria-pressed="true"]{border-color:var(--brass);box-shadow:inset 0 -3px 0 var(--brass);font-weight:700}
+.hands .nb-clef+.nb-clef{margin-left:.45em}
+.hands .off{opacity:.25}
+#btnLoop[aria-pressed="true"]{border-color:var(--brass);box-shadow:inset 0 -3px 0 var(--brass);font-weight:700}
 .n .tm{display:none}
 .n.late .tm{display:block}
 .say{min-height:3.1em;display:flex;flex-direction:column;justify-content:center}
@@ -396,11 +398,7 @@ html.fs .stats dd{font-size:1.125rem}
         <button id="btnFwd" type="button" aria-label="Eine Note vor">Vor ›</button>
         <button id="btnReset" type="button">Von vorn</button>
         <button id="btnLoop" type="button" aria-pressed="false" title="Einen Abschnitt in einer Schlaufe üben">Schlaufe</button>
-      </div>
-      <div class="grp hands" id="hands" role="group" aria-label="Welchen Schlüssel üben" hidden>
-        <button type="button" data-hand="b" title="Beide Schlüssel üben">Beide</button>
-        <button type="button" data-hand="r" aria-label="Nur Violinschlüssel üben" title="Nur Violinschlüssel üben"><span class="nb-clef">𝄞</span></button>
-        <button type="button" data-hand="l" aria-label="Nur Bassschlüssel üben" title="Nur Bassschlüssel üben"><span class="nb-clef">𝄢</span></button>
+        <button class="hands" id="btnHands" type="button" hidden><span class="nb-clef">𝄞</span><span class="nb-clef">𝄢</span></button>
       </div>
       <div class="grp" role="group" aria-label="Werkzeuge">
         <button id="btnRef" type="button">Referenzlinie</button>
@@ -808,7 +806,7 @@ function refOutside(){
 }
 function buildScore(){
   if(isRec()){buildGrand();paintHands();paintLoop();return;}
-  $('hands').hidden=true;grand=null;recSteps=[];stepEls=[];
+  $('btnHands').hidden=true;grand=null;recSteps=[];stepEls=[];
   var bass=lesson.clef==='bass',bottom=80,base=bass?18:30;
   function dia(n){var oct=Math.floor(n/12)-1,st=SEMI.indexOf(n%12);return oct*7+st;}
   var L=prefs.lbl/100,x=70,xs=[],acc=0,bars=[];
@@ -946,7 +944,7 @@ function reset(){
   stepGroups().forEach(function(els){els.forEach(function(el){delete el.dataset.late;});});
   paintNotes();paintNext();
   if(isRec()){if(!recSteps.length){done=true;say('',lesson.title,'Dieses Stück enthält keine Noten.');return;}
-    if(lastStep()<pos){done=true;paintNotes();paintNext();say('','Schlaufe ohne Noten','Dieser Schlüssel hat im markierten Abschnitt keine Noten. Wähle den anderen oder beende die Schlaufe.');return;}
+    if(lastStep()<pos){done=true;paintNotes();paintNext();say('','Schlaufe ohne Noten','Dieser Schlüssel hat im markierten Abschnitt keine Noten. Wechsle den Schlüssel oder beende die Schlaufe.');return;}
     say('',(section?'Schlaufe':lesson.title)+': Beginne mit '+chordName(recSteps[pos].midis),startHint());return;}
   say('',(section?'Schlaufe':lesson.title)+': Beginne mit '+shortName(lesson.notes[pos].midi),startHint()+(section?'':' '+lesson.tip));
 }
@@ -1027,8 +1025,9 @@ function hushed(n){
 }
 function paintHands(){
   var two=['r','l'].every(function(h){return grand.T.items.some(function(o){return o.staff===h;});});
-  $('hands').hidden=!two;
-  [].forEach.call($('hands').children,function(b){b.setAttribute('aria-pressed',b.dataset.hand===only?'true':'false');});
+  var b=$('btnHands'),now={b:'Beide Schlüssel',r:'Nur Violinschlüssel',l:'Nur Bassschlüssel'}[only];
+  b.hidden=!two;b.title=now+'. Antippen wechselt.';b.setAttribute('aria-label',now+' üben. Antippen wechselt.');
+  b.children[0].classList.toggle('off',only==='l');b.children[1].classList.toggle('off',only==='r');
 }
 function setOnly(h){
   if(h===only||!isRec()||recState)return;
@@ -1289,7 +1288,7 @@ kbEl.addEventListener('pointerup',up);kbEl.addEventListener('pointercancel',up);
 $('btnBle').addEventListener('click',connectBle);
 $('btnReset').addEventListener('click',reset);
 $('btnLoop').addEventListener('click',toggleLoop);
-[].forEach.call($('hands').children,function(b){b.addEventListener('click',function(){setOnly(b.dataset.hand);});});
+$('btnHands').addEventListener('click',function(){setOnly({b:'r',r:'l',l:'b'}[only]);});
 $('btnDemo').addEventListener('click',demo);
 holdButton($('btnPrev'),function(){navigate(-1);});
 holdButton($('btnFwd'),function(){navigate(1);});

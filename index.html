@@ -106,6 +106,7 @@ button.primary{background:var(--brass);color:var(--on-brass);border-color:var(--
 .ph{stroke:var(--brass);stroke-width:2}
 .score .hd{cursor:pointer}
 .score .selmark{fill:var(--brass);opacity:.4}
+.score .insmark{color:var(--brass);pointer-events:none}
 .note-bar{position:fixed;z-index:24;display:grid;gap:6px;padding:6px;background:var(--sheet);border:1px solid var(--brass);border-radius:10px;box-shadow:0 6px 22px rgba(0,0,0,.28);max-width:calc(100vw - 16px)}
 .nb-row{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .nb-row button{min-width:40px;min-height:40px;padding:0 8px;font-size:1rem;line-height:1}
@@ -427,6 +428,8 @@ html.fs .stats dd{font-size:1.125rem}
   <div class="nb-row" id="nbLenRow">
     <button class="nb-txt" id="nbShort" type="button">Kürzer</button>
     <button class="nb-txt" id="nbLong" type="button">Länger</button>
+    <button class="nb-txt" id="nbInsert" type="button">Note einfügen</button>
+    <button class="nb-txt primary" id="nbPut" type="button" hidden>Einfügen</button>
   </div>
   <div class="nb-row" id="nbCopyRow" hidden>
     <button class="nb-txt" id="nbCopy" type="button">Als Kopie bearbeiten</button>
@@ -600,6 +603,7 @@ html.fs .stats dd{font-size:1.125rem}
         <label class="field" for="micMeter">Takt<select id="micMeter"><option value="4">4/4</option><option value="3">3/4</option></select></label>
         <label class="field" for="micGrid">Kürzeste Note<select id="micGrid"><option value="2">Achtel</option><option value="1">Sechzehntel</option></select></label>
       </div>
+      <p id="micGridNote" hidden>In deinem Spiel kommen sehr kurze Noten vor. Darum ist Sechzehntel gewählt.</p>
       <p>Haben die Noten doppelt so lange oder halb so lange Werte wie erwartet, passt das Tempo nicht. Du kannst es nach dem Ansehen nochmals ändern.</p>
       <button class="primary" id="btnMicMake" type="button">Noten erstellen</button>
     </section>
@@ -999,6 +1003,7 @@ function noteOn(n,vel,fromScreen){
   if(chatOpen)return;
   if(homeOpen||projOpen){if(!fromScreen)trackInput(n,-1);return;}
   if(libOpen){if(!fromScreen)libInput(n);return;}
+  if(ins){insPitch(n);return;}
   var at=pos,before=wrong[at],open=!done;
   press(n);
   if(!fromScreen)trackInput(n,open&&wrong[at]>before?at:-1);
@@ -1793,14 +1798,14 @@ function assignHands(items,split){
   }
   items.forEach(function(o){if(o.h==='l'||o.h==='r')o.staff=o.h;});
 }
-function transcribe(r,grid){
+function transcribe(r,grid,more){
   var g=grid||2,per=r.meter||4,barLen=per*4,u=60000/r.bpm/4,step=u*g;
   var shift=median(r.notes.map(function(o){var x=o.t/step;return (x-Math.round(x))*step;}));
   var items=r.notes.map(function(o,i){
     return {i:i,h:o.h,fix:o.fix,n:o.n,q:Math.max(0,Math.round((o.t-shift)/step))*g,len:Math.max(g,Math.round(o.d/step)*g)};
   });
   assignHands(items,r.split);
-  var maxQ=items.reduce(function(m,o){return Math.max(m,o.q+o.len);},1),bars=Math.ceil(maxQ/barLen);
+  var maxQ=items.reduce(function(m,o){return Math.max(m,o.q+o.len);},1),bars=Math.ceil(maxQ/barLen)+(more||0);
   var ri=items.filter(function(o){return o.staff==='r';}),le=items.filter(function(o){return o.staff==='l';});
   return {items:items,u:u,shift:shift,per:per,barLen:barLen,bars:bars,treble:staffTokens(ri,bars,barLen,g),bass:staffTokens(le,bars,barLen,g)};
 }
@@ -1827,7 +1832,7 @@ function linkSteps(T){
   return steps;
 }
 function buildGrand(){
-  var T=transcribe(lesson.rec,gridOf(lesson.rec)),unit=15,left=70,barLen=T.barLen,L=prefs.lbl/100;
+  var T=transcribe(lesson.rec,gridOf(lesson.rec),insMore),unit=15,left=70,barLen=T.barLen,L=prefs.lbl/100;
   var m=T.treble.reduce(function(a,t){return Math.max(a,t.midis?t.midis.length:0);},1),n1=96+10*L;
   recSteps=linkSteps(T);
   function x(q){return left+q*unit+Math.floor(q/barLen)*20;}
@@ -1887,7 +1892,7 @@ function buildGrand(){
   scoreEl.innerHTML='<svg viewBox="0 '+y0+' '+w+' '+H+'" style="aspect-ratio:'+w+'/'+H+';width:auto;max-width:none;--l:'+L+';--k:'+(H/120).toFixed(3)+'" role="img" aria-label="Noten der Aufnahme '+esc(lesson.title)+'">'+h+'</svg>';
   noteEls=[];noteXs=[];
   stepEls=recSteps.map(function(st,i){return [].slice.call(scoreEl.querySelectorAll('.n[data-s="'+i+'"]'));});
-  grand={u:T.u,shift:T.shift,x:x,T:T};
+  grand={u:T.u,shift:T.shift,x:x,T:T,b1:b1,b2:b2};
 }
 function restMark(t,X,bottom,barLen){
   var mid=bottom-20;
@@ -1900,8 +1905,18 @@ function restMark(t,X,bottom,barLen){
 
 /* ---------- Noten bearbeiten ---------- */
 var sel=-1,lsel=-1,undoStack=[];
-function nbHide(){sel=-1;lsel=-1;var b=$('noteBar');if(b)b.hidden=true;markSel();}
+/* Einfügemodus: q Stelle, staff System, n Ton (oder null), len gewünschte Länge, set System von Hand gewählt.
+   insMore: leere Takte am Ende, solange die Stelle hinter dem Stück liegt. */
+var ins=null,insMore=0;
+function nbHide(){
+  sel=-1;lsel=-1;ins=null;var b=$('noteBar');if(b)b.hidden=true;
+  if(insMore){insMore=0;if(isRec()){keepScroll(buildScore);reset();}}
+  markSel();
+}
+function keepScroll(fn){var x=scoreEl.scrollLeft;fn();scoreEl.scrollLeft=x;}
 function markSel(){
+  [].forEach.call(scoreEl.querySelectorAll('.insmark'),function(e){e.remove();});
+  if(ins)markIns();
   [].forEach.call(scoreEl.querySelectorAll('.selmark'),function(e){e.remove();});
   var hs=sel>=0?scoreEl.querySelectorAll('.hd[data-i="'+sel+'"]'):lsel>=0?scoreEl.querySelectorAll('.n[data-i="'+lsel+'"] ellipse'):[];
   [].forEach.call(hs,function(h){
@@ -1910,7 +1925,7 @@ function markSel(){
     g.parentNode.insertBefore(c,g);
   });
 }
-function selTarget(){return sel>=0?scoreEl.querySelector('.hd[data-i="'+sel+'"]'):lsel>=0?scoreEl.querySelector('.n[data-i="'+lsel+'"] ellipse'):null;}
+function selTarget(){return ins?scoreEl.querySelector('.insmark line'):sel>=0?scoreEl.querySelector('.hd[data-i="'+sel+'"]'):lsel>=0?scoreEl.querySelector('.n[data-i="'+lsel+'"] ellipse'):null;}
 function placeBar(){
   var bar=$('noteBar');if(bar.hidden)return;
   var h=selTarget();if(!h){nbHide();return;}
@@ -1922,15 +1937,23 @@ function placeBar(){
 }
 function nbItem(i){return grand&&grand.T?grand.T.items[i]:null;}
 function nbInfo(){
+  if(ins){insInfo();return;}
   var it=nbItem(sel);if(!it){$('nbInfo').textContent='';return;}
-  var T=grand.T,bar=Math.floor(it.q/T.barLen)+1,qb=(it.q%T.barLen)/4,beat=Math.floor(qb)+1,fr={0.25:'¼',0.5:'½',0.75:'¾'}[qb-Math.floor(qb)]||'';
-  beat=beat+fr;
-  $('nbInfo').textContent=noteName(it.n)+' · '+(it.staff==='r'?'Violinschlüssel':'Bassschlüssel')+' · Takt '+bar+', Schlag '+beat+' · '+lenName(shownLen(it));
+  $('nbInfo').textContent=noteName(it.n)+' · '+placeName(it)+' · '+lenName(shownLen(it));
   $('nbUndo').disabled=!undoStack.length;$('nbTreble').disabled=it.staff==='r';$('nbBass').disabled=it.staff==='l';
 }
+function placeName(o){
+  var bl=grand.T.barLen,qb=(o.q%bl)/4,fr={0.25:'¼',0.5:'½',0.75:'¾'}[qb-Math.floor(qb)]||'';
+  return (o.staff==='r'?'Violinschlüssel':'Bassschlüssel')+' · Takt '+(Math.floor(o.q/bl)+1)+', Schlag '+(Math.floor(qb)+1)+fr;
+}
 function nbShow(mode){
+  if(mode!=='insert')ins=null;
+  if(!ins&&insMore){insMore=0;keepScroll(buildScore);reset();}
   var bar=$('noteBar');
-  $('nbMain').hidden=$('nbLenRow').hidden=mode!=='edit';$('nbCopyRow').hidden=mode!=='copy';
+  $('nbMain').hidden=$('nbLenRow').hidden=mode==='copy';
+  $('nbDel').hidden=$('nbUndo').hidden=$('nbInsert').hidden=mode==='insert';$('nbPut').hidden=mode!=='insert';
+  $('nbShort').disabled=$('nbLong').disabled=false;
+$('nbCopyRow').hidden=mode!=='copy';
   if(mode==='copy')$('nbInfo').textContent='Übungsstücke bleiben unverändert. Bearbeite eine Kopie unter «Meine Stücke».';
   else nbInfo();
   bar.hidden=false;markSel();placeBar();
@@ -1951,7 +1974,7 @@ function editNotes(fn){
   if(!isRec()||sel<0)return;
   var r=lesson.rec,before=JSON.stringify(r.notes);
   if(fn(r)===false)return;
-  undoStack.push(before);if(undoStack.length>50)undoStack.shift();
+  undoStack.push({notes:before,sel:sel});if(undoStack.length>50)undoStack.shift();
   $('btnRecTempo').hidden=true;$('recAskActs').classList.remove('four');
   afterEdit();
 }
@@ -1984,6 +2007,85 @@ function changeLen(dir){
   editNotes(function(r){T.items.forEach(function(x){if(x.q===it.q&&x.staff===it.staff){var o=r.notes[x.i];o.d=Math.round(to*T.u*.98);o.fix=1;}});});
 }
 function moveStaff(to){editNotes(function(r){if(nbItem(sel).staff===to)return false;r.notes[sel].h=to;});}
+/* ---------- Note einfügen ---------- */
+function insTokens(){return ins.staff==='r'?grand.T.treble:grand.T.bass;}
+/* Ein Akkord hat eine gemeinsame Länge, und jeder Ton endet spätestens beim nächsten Einsatz im System */
+function insFit(){
+  var chord=0,next=Infinity,held=false;
+  insTokens().forEach(function(t){
+    if(!t.midis)return;
+    if(t.q0===ins.q)chord+=t.len;
+    else if(t.q0>ins.q)next=Math.min(next,t.q0-ins.q);
+    else if(t.q+t.len>ins.q)held=true;
+  });
+  return {chord:chord,next:next,held:held,len:chord||Math.min(ins.len,next)};
+}
+function insInfo(){
+  var f=insFit(),dup=insHas();
+  $('nbInfo').textContent=(ins.n===null?'Ton auf der Klaviatur oder am Piano wählen':noteName(ins.n))+' · '+placeName(ins)+' · '+lenName(f.len)+
+    (dup?'. Dieser Ton steht hier schon.':f.held?'. Der gehaltene Ton davor erscheint danach kürzer.':'');
+  $('nbPut').disabled=ins.n===null||dup;
+  $('nbTreble').disabled=ins.staff==='r';$('nbBass').disabled=ins.staff==='l';
+  $('nbShort').disabled=!!f.chord||f.len<=gridOf(lesson.rec);$('nbLong').disabled=!!f.chord||f.len>=f.next||f.len>=16;
+}
+function insHas(){return grand.T.items.some(function(o){return o.q===ins.q&&o.n===ins.n;});}
+function markIns(){
+  var X=grand.x(ins.q),bottom=ins.staff==='r'?grand.b1:grand.b2,h='<line x1="'+X+'" x2="'+X+'" y1="'+(bottom-52)+'" y2="'+(bottom+12)+'" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/>';
+  if(ins.n!==null){
+    var y=bottom-(diaOf(ins.n)-(ins.staff==='r'?30:18))*5,al=SPELL[ins.n%12][1],k;
+    for(k=bottom+10;k<=y;k+=10)h+='<path d="M'+(X-10)+' '+k+'h20" stroke="currentColor"/>';
+    for(k=bottom-50;k>=y;k-=10)h+='<path d="M'+(X-10)+' '+k+'h20" stroke="currentColor"/>';
+    h+='<ellipse cx="'+X+'" cy="'+y+'" rx="6.2" ry="4.4" transform="rotate(-20 '+X+' '+y+')" fill="currentColor"/>';
+    if(al)h+='<text class="acc" x="'+(X-16)+'" y="'+(y+5)+'" text-anchor="middle" fill="currentColor">'+(al===1?'♯':'♭')+'</text>';
+  }
+  var g=document.createElementNS('http://www.w3.org/2000/svg','g');g.setAttribute('class','insmark');g.innerHTML=h;
+  scoreEl.querySelector('svg').appendChild(g);
+}
+function insPaint(){nbInfo();markSel();placeBar();}
+function startInsert(o){sel=-1;lsel=-1;ins=o;nbShow('insert');}
+/* Tippen auf eine leere Stelle: Schlag aus der Breite, System und Stammton aus der Höhe */
+function insertAt(cx,cy){
+  var m=scoreEl.querySelector('svg').getScreenCTM();if(!m)return;
+  var x=(cx-m.e)/m.a,y=(cy-m.f)/m.d,T=grand.T,g=gridOf(lesson.rec),q=0,bd=Infinity;
+  for(var k=0;k<T.bars*T.barLen;k+=g){var d=Math.abs(grand.x(k)-x);if(d<bd){bd=d;q=k;}}
+  var r=y<(grand.b1+grand.b2-40)/2,dia=(r?30:18)+Math.round(((r?grand.b1:grand.b2)-y)/5);
+  dia=Math.max(r?23:12,Math.min(r?43:31,dia));
+  startInsert({q:q,staff:r?'r':'l',n:(Math.floor(dia/7)+1)*12+SEMI[dia%7],len:ins?ins.len:4,set:false});
+  previewNote(ins.n);
+}
+function insMove(dir){
+  var T=grand.T,q=ins.q+dir*gridOf(lesson.rec),end=T.bars*T.barLen;
+  if(q<0||(q>=end&&insMore))return;
+  if(q>=end){insMore=1;keepScroll(buildScore);reset();}
+  ins.q=q;insPaint();
+  var h=selTarget().getBoundingClientRect(),s=scoreEl.getBoundingClientRect();
+  if(h.left<s.left+24||h.right>s.right-24){scoreEl.scrollLeft+=h.left-(s.left+s.right)/2;placeBar();}
+}
+function insPitch(n){
+  if(n<21||n>108)return;
+  ins.n=n;
+  if(!ins.set){if(ins.staff==='r'&&n<55)ins.staff='l';else if(ins.staff==='l'&&n>65)ins.staff='r';}
+  insPaint();
+}
+function insStep(dir){var n=(ins.n===null?ins.near:ins.n)+dir;if(n<21||n>108)return;insPitch(n);previewNote(n);}
+function insLen(dir){
+  var g=gridOf(lesson.rec),f=insFit(),steps=VALUES.filter(function(v){return v%g===0;}).sort(function(a,b){return a-b;});
+  var to=dir<0?steps.filter(function(v){return v<f.len;}).pop():steps.filter(function(v){return v>f.len;})[0];
+  if(to){ins.len=to;insPaint();}
+}
+function putNote(){
+  if(!ins||ins.n===null||insHas())return;
+  var r=lesson.rec,T=grand.T,vs=r.notes.map(function(o){return o.v||80;}),t=Math.max(0,Math.round(ins.q*T.u+T.shift));
+  var o={n:ins.n,v:Math.round(median(vs)),t:t,d:Math.round(insFit().len*T.u*.98),h:ins.staff,fix:1},at=0;
+  undoStack.push({notes:JSON.stringify(r.notes),sel:-1});if(undoStack.length>50)undoStack.shift();
+  while(at<r.notes.length&&r.notes[at].t<=t)at++;
+  r.notes.splice(at,0,o);
+  /* Die neue Note soll die Handverteilung der übrigen nicht verschieben */
+  var after=transcribe(r,gridOf(r)).items;
+  T.items.forEach(function(x){var i=x.i<at?x.i:x.i+1;if(after[i].staff!==x.staff)r.notes[i].h=x.staff;});
+  $('btnRecTempo').hidden=true;$('recAskActs').classList.remove('four');
+  ins=null;insMore=0;sel=at;afterEdit();nbShow('edit');previewNote(o.n);
+}
 function deleteNote(){
   if(lesson.rec.notes.length<=1){$('nbInfo').textContent='Das ist die letzte Note. Lösche stattdessen das ganze Stück in der Bibliothek.';return;}
   editNotes(function(r){r.notes.splice(sel,1);sel=Math.min(sel,r.notes.length-1);});
@@ -1995,22 +2097,25 @@ scoreEl.addEventListener('click',function(e){
     var r=el.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2),d=Math.sqrt(dx*dx+dy*dy);
     if(d<bd){bd=d;best=el;}
   });
-  if(!best){nbHide();return;}
+  if(!best){if(rec&&grand)insertAt(e.clientX,e.clientY);else nbHide();return;}
   if(rec)selectNote(+best.getAttribute('data-i'));
   else{sel=-1;lsel=+best.closest('.n').getAttribute('data-i');nbShow('copy');}
 });
-$('nbUp').addEventListener('click',function(){movePitch(1);});
-$('nbDown').addEventListener('click',function(){movePitch(-1);});
-$('nbLeft').addEventListener('click',function(){moveTime(-1);});
-$('nbRight').addEventListener('click',function(){moveTime(1);});
-$('nbShort').addEventListener('click',function(){changeLen(-1);});
-$('nbLong').addEventListener('click',function(){changeLen(1);});
-$('nbTreble').addEventListener('click',function(){moveStaff('r');});
-$('nbBass').addEventListener('click',function(){moveStaff('l');});
+$('nbUp').addEventListener('click',function(){if(ins)insStep(1);else movePitch(1);});
+$('nbDown').addEventListener('click',function(){if(ins)insStep(-1);else movePitch(-1);});
+$('nbLeft').addEventListener('click',function(){if(ins)insMove(-1);else moveTime(-1);});
+$('nbRight').addEventListener('click',function(){if(ins)insMove(1);else moveTime(1);});
+$('nbShort').addEventListener('click',function(){if(ins)insLen(-1);else changeLen(-1);});
+$('nbLong').addEventListener('click',function(){if(ins)insLen(1);else changeLen(1);});
+function clef(to){if(ins){ins.staff=to;ins.set=true;insPaint();}else moveStaff(to);}
+$('nbTreble').addEventListener('click',function(){clef('r');});
+$('nbBass').addEventListener('click',function(){clef('l');});
+$('nbInsert').addEventListener('click',function(){var it=nbItem(sel);if(it)startInsert({q:it.q,staff:it.staff,n:null,near:it.n,len:4,set:false});});
+$('nbPut').addEventListener('click',putNote);
 $('nbDel').addEventListener('click',deleteNote);
 $('nbUndo').addEventListener('click',function(){
   if(!undoStack.length||!isRec())return;
-  lesson.rec.notes=JSON.parse(undoStack.pop());
+  var u=undoStack.pop();lesson.rec.notes=JSON.parse(u.notes);if(u.sel>=0)sel=u.sel;
   if(sel>=lesson.rec.notes.length)sel=lesson.rec.notes.length-1;
   afterEdit();
 });
@@ -2021,6 +2126,7 @@ $('nbCopy').addEventListener('click',function(){
   putRecording(c);nbHide();openRec(c);selectNote(i);
 });
 scoreEl.addEventListener('scroll',placeBar,{passive:true});
+window.addEventListener('scroll',placeBar,{passive:true});
 document.addEventListener('click',function(e){if($('noteBar').hidden)return;if(e.target.closest&&(e.target.closest('#noteBar')||e.target.closest('#score')||e.target.closest('#kb')))return;nbHide();});
 window.addEventListener('resize',placeBar);
 document.addEventListener('fullscreenchange',function(){setTimeout(placeBar,50);});
@@ -2411,7 +2517,13 @@ document.addEventListener('visibilitychange',function(){if(document.hidden)stopS
 var MIC_MAX=300,micOpen=false,micRun=0,mic=null,micAudio=null,micRaw=null;
 function micStage(id){['micReady','micRun','micWork','micDone'].forEach(function(k){$(k).hidden=k!==id;});$('btnMicRetry').hidden=true;$('micMsg').textContent='';}
 function micFail(text,retry){micStage(retry?null:'micReady');$('micMsg').textContent=text;$('btnMicRetry').hidden=!retry;}
-function micBpmShow(){$('micBpmVal').textContent=$('micBpm').value+' BPM';$('micLightVal').textContent=$('micLightBpm').value+' BPM';$('micLightRow').hidden=!$('micLight').checked;}
+function micBpmShow(){$('micBpmVal').textContent=$('micBpm').value+' BPM';$('micLightVal').textContent=$('micLightBpm').value+' BPM';$('micLightRow').hidden=!$('micLight').checked;micGridAuto();}
+/* Kommen kurze Noten vor, sind Sechzehntel vorgewählt. Hängt vom Tempo ab und gilt, bis man selbst wählt. */
+function micGridAuto(){
+  if(!micRaw||micRaw.grid||$('micDone').hidden)return;
+  var six=hasSixteenths(micRaw.notes,+$('micBpm').value);
+  $('micGrid').value=six?1:prefs.grid;$('micGridNote').hidden=!six;
+}
 function openMic(){
   if(recState||micOpen)return;
   stopDemo();micOpen=true;micAudio=null;$('mic').hidden=false;
@@ -2490,7 +2602,7 @@ async function micAnalyse(){
 function micResult(){
   micStage('micDone');
   $('micFound').textContent=micRaw.notes.length+(micRaw.notes.length===1?' Ton':' Töne')+' erkannt. '+(micRaw.saved?'Wähle das passende Tempo.':micRaw.given?'Das Tempo ist das vom Lichttakt.':'Das Tempo ist geschätzt.');
-  $('micBpm').value=micRaw.bpm;$('micMeter').value=micRaw.meter;$('micGrid').value=micRaw.grid||prefs.grid;micBpmShow();$('btnMicMake').focus();
+  $('micBpm').value=micRaw.bpm;$('micMeter').value=micRaw.meter;$('micGrid').value=micRaw.grid||prefs.grid;$('micGridNote').hidden=true;micBpmShow();$('btnMicMake').focus();
 }
 /* Typische Fehler der Erkennung: Geräusche beim Hinlegen des Geräts, ein leises kurzes Echo eine Oktave höher
    und ein Einsatz, der in zwei Stücke zerfällt. */
@@ -2521,25 +2633,44 @@ function guessBpm(notes){
   return best;
 }
 /* Niemand spielt ohne Metronom ganz gleichmässig, und schon 1 BPM Abweichung verschiebt nach einer Minute alles um einen Schlag.
-   Darum folgt das Raster dem Spiel und die Zeiten werden auf das gewählte Tempo begradigt. */
-function straighten(notes,bpm,grid){
-  var base=60000/bpm,step=grid/4,per=base,on=onsets(notes),pos=[0],pers=[base];
+   Darum folgt das Raster dem Spiel und die Zeiten werden auf das gewählte Tempo begradigt.
+   Gesucht wird immer auf Sechzehnteln, auch wenn das Notenbild nur Achtel zeigt: Sonst rückt ein einzelnes Sechzehntel
+   alles Folgende um ein Sechzehntel. Stellen neben dem Achtel (und etwas weniger neben dem Schlag) kosten mehr, damit
+   ungenaues Spiel nicht als Sechzehntel gilt und das Raster wieder auf den Schlag zurückfindet. Verfolgt werden mehrere
+   Lesarten zugleich. Das Stück darf auch mit einem Auftakt von einem oder drei Sechzehnteln beginnen. */
+function followBeat(on,bpm){
+  var base=60000/bpm,beam=[0,.25,.75].map(function(b){return {c:b?6:0,at:b,pos:b,per:base,prev:null};});
   for(var i=1;i<on.length;i++){
-    var dq=(on[i]-on[i-1])/per,q=pos[i-1]+dq,e=q-Math.round(q/step)*step;
-    pos.push(q-e*.7);
-    per=Math.min(base*1.2,Math.max(base/1.2,per*(1+.3*e/Math.max(dq,.5))));pers.push(per);
+    var next=[],seen={};
+    beam.forEach(function(s){
+      var dq=(on[i]-on[i-1])/s.per,q=s.pos+dq,lo=Math.max(s.at+.25,Math.floor(q*4)/4);
+      [lo,lo+.25].forEach(function(at){
+        var e=q-at,off=Math.round(at*4)%4;
+        next.push({c:s.c+Math.pow(e/.08,2)+(off%2?4:off?1:0),at:at,pos:q-e*.4,per:Math.min(base*1.2,Math.max(base/1.2,s.per*(1+.1*e/Math.max(dq,.5)))),prev:s});
+      });
+    });
+    beam=next.sort(function(a,b){return a.c-b.c;}).filter(function(s){if(seen[s.at])return false;return seen[s.at]=true;}).slice(0,16);
   }
-  var k=0;
+  var out=[];for(var s=beam[0];s;s=s.prev)out.push(s);
+  return out.reverse();
+}
+function straighten(notes,bpm){
+  var base=60000/bpm,on=onsets(notes),way=followBeat(on,bpm),k=0;
   return notes.map(function(o){
     while(k+1<on.length&&on[k+1]<=o.t)k++;
-    return Object.assign({},o,{t:Math.round((pos[k]+(o.t-on[k])/pers[k])*base),d:Math.max(30,Math.round(o.d*base/pers[k]))});
+    return Object.assign({},o,{t:Math.round((way[k].pos+(o.t-on[k])/way[k].per)*base),d:Math.max(30,Math.round(o.d*base/way[k].per))});
   });
+}
+/* Einzelne Treffer können Ungenauigkeit sein, darum erst ab zwei und ab 4 % der Einsätze */
+function hasSixteenths(notes,bpm){
+  var on=onsets(notes),n=followBeat(on,bpm).filter(function(s){return Math.round(s.at*4)%2;}).length;
+  return n>=2&&n>=on.length*.04;
 }
 function makeMic(){
   var bpm=+$('micBpm').value,meter=+$('micMeter').value,grid=+$('micGrid').value,old=micRaw.id&&recordings.filter(function(r){return r.id===micRaw.id;})[0];
   micRaw.bpm=bpm;micRaw.meter=meter;micRaw.grid=grid;
   var num=recordings.reduce(function(m,r){var x=/^Mikrofon (\d+)$/.exec(r.title);return x?Math.max(m,+x[1]):m;},0)+1,now=Date.now();
-  var r={id:old?old.id:now,title:old?old.title:'Mikrofon '+num,created:old?old.created:now,bpm:bpm,meter:meter,grid:grid,source:'mikrofon',notes:straighten(micRaw.notes,bpm,grid),pedal:[]};
+  var r={id:old?old.id:now,title:old?old.title:'Mikrofon '+num,created:old?old.created:now,bpm:bpm,meter:meter,grid:grid,source:'mikrofon',notes:straighten(micRaw.notes,bpm),pedal:[]};
   var kept=putRecording(r);
   micRaw.id=r.id;freshRec=micRaw.saved?null:r.id;closeMic();showPractice();openRec(r);
   say(kept?'right':'wrong',kept?r.title+' als Noten':r.title+' ist nicht dauerhaft gespeichert',kept?'Tippe eine Note an, um sie zu korrigieren.':'Dieser Browser erlaubt hier keinen Speicher.');
@@ -2554,6 +2685,7 @@ function reopenMic(){if(!micRaw||recState)return;stopDemo();micOpen=true;$('mic'
 function retimeRec(r){micRaw={id:r.id,saved:true,notes:JSON.parse(JSON.stringify(r.notes)),bpm:r.bpm,meter:r.meter||4,grid:r.grid};reopenMic();}
 $('btnRecTempo').addEventListener('click',reopenMic);
 $('micLight').addEventListener('change',micBpmShow);
+$('micGrid').addEventListener('change',function(e){if(micRaw)micRaw.grid=+e.target.value;$('micGridNote').hidden=true;});
 [$('micBpm'),$('micLightBpm')].forEach(function(e){e.addEventListener('input',micBpmShow);});
 $('btnMicHalf').addEventListener('click',function(){$('micBpm').value=Math.round($('micBpm').value/2);micBpmShow();});
 $('btnMicTwice').addEventListener('click',function(){$('micBpm').value=$('micBpm').value*2;micBpmShow();});

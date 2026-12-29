@@ -1,23 +1,31 @@
 /* Transkun 2.0 (Yujia Yan, MIT) im Browser: erkennt Klaviernoten aus einer Tonaufnahme.
    Das Netz ist in drei ONNX-Dateien zerlegt (Gewichte mit 16 Bit), Vorverarbeitung und Auswahl der Noten stehen hier.
-   Läuft als Worker. Eingang: {audio: Float32Array, 44,1 kHz, mono}. Ausgang: {step}, {done} oder {error}. */
+   Läuft als Worker. Eingang: {audio: Float32Array, 44,1 kHz, mono}.
+   Ausgang: {step:'laden'|'vorbereiten'|'rechnen', p: Anteil 0 bis 1}, {done} oder {error}. */
 import * as ort from './ort.webgpu.min.mjs';
 const WASM='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.asyncify.wasm';
 const WASM_SHA='ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec';
 const FS=44100,HOP=1024,WIN=4096,SEG=16*FS,STEP=Math.ceil(14*FS/HOP)*HOP,PAD=2*FS,T=691,LAST=Math.round(SEG/HOP),MEL=229,SYM=90,DIM=256,CHUNK=15;
 let net=null;
 const say=m=>postMessage(m);
+/* Grösse aller Dateien zusammen. Ändert sich eine davon, braucht der Speicher einen neuen Namen. */
+const ALL=28747738+25617194+1219691+1714913+98304+7720,STORE='klaviermodell-1';
+let loaded=0;
 async function load(url,size,label){
-  const cache=await caches.open('klaviertest-1').catch(()=>null),hit=cache&&await cache.match(url);
-  if(hit)return new Uint8Array(await hit.arrayBuffer());
+  const cache=await caches.open(STORE).catch(()=>null);
+  /* Die frühere Testseite hat dieselben Dateien schon gespeichert */
+  const hit=cache&&(await cache.match(url)||await caches.match(url.startsWith('https:')?url:new URL('../../klaviertest/'+url,import.meta.url)));
+  if(hit){loaded+=size;return new Uint8Array(await hit.arrayBuffer());}
   const r=await fetch(url);if(!r.ok)throw new Error('Laden fehlgeschlagen: '+label);
   const parts=[],rd=r.body.getReader();let n=0;
-  for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);n+=value.length;say({step:'laden',part:label,p:Math.min(1,n/size)});}
+  for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);n+=value.length;say({step:'laden',p:Math.min(1,(loaded+n)/ALL)});}
+  loaded+=size;
   const out=new Uint8Array(n);let at=0;for(const p of parts){out.set(p,at);at+=p.length;}
   if(cache)await cache.put(url,new Response(out)).catch(()=>{});
   return out;
 }
 async function setup(forceCpu){
+  loaded=0;
   const wasm=await load(WASM,28747738,'Rechenkern');
   const h=[...new Uint8Array(await crypto.subtle.digest('SHA-256',wasm))].map(b=>b.toString(16).padStart(2,'0')).join('');
   if(h!==WASM_SHA)throw new Error('Der Rechenkern ist nicht die erwartete Datei.');

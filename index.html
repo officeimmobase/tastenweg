@@ -589,7 +589,7 @@ html.fs .stats dd{font-size:1.125rem}
     <div class="panel-head"><h2 id="micTitle">Mit Mikrofon aufnehmen</h2><button id="btnMicClose" type="button">Abbrechen</button></div>
     <section id="micReady">
       <p>Stell das Gerät nahe ans Klavier und spiele gleichmässig, mit wenig Pedal. Daraus entsteht ein Notenentwurf, den du danach korrigieren kannst.</p>
-      <p>Der Ton wird auf diesem Gerät ausgewertet, nicht hochgeladen und nicht gespeichert.</p>
+      <p>Der Ton wird auf diesem Gerät ausgewertet, nicht hochgeladen und nicht gespeichert. Beim ersten Mal lädt die App dafür einmalig rund 36 MB.</p>
       <label class="chk"><input id="micLight" type="checkbox">Takt als Licht anzeigen</label>
       <label class="zoom" for="micLightBpm" id="micLightRow" hidden>Tempo<input id="micLightBpm" type="range" min="40" max="200" step="1"><output id="micLightVal" for="micLightBpm"></output></label>
       <button class="primary" id="btnMicStart" type="button">Aufnahme starten</button>
@@ -604,9 +604,11 @@ html.fs .stats dd{font-size:1.125rem}
     <section id="micWork" hidden>
       <p id="micWorkText" role="status"></p>
       <progress id="micProg" max="1" value="0" aria-label="Fortschritt"></progress>
+      <button id="btnMicSmall" type="button" hidden>Lieber schnell und ungenauer</button>
     </section>
     <section id="micDone" hidden>
       <p id="micFound" role="status"></p>
+      <p id="micSmallNote" hidden></p>
       <label class="zoom" for="micBpm">Tempo<input id="micBpm" type="range" min="30" max="240" step="1"><output id="micBpmVal" for="micBpm"></output></label>
       <div class="view" role="group" aria-label="Tempo anpassen"><button id="btnMicHalf" type="button">Halb so schnell</button><button id="btnMicTwice" type="button">Doppelt so schnell</button></div>
       <div class="field-row">
@@ -2637,7 +2639,7 @@ $('btnScanStop').addEventListener('click',stopScan);
 document.addEventListener('visibilitychange',function(){if(document.hidden)stopScan();});
 
 /* ---------- Mikrofon in Noten ----------
-   Ablauf: bereit, Aufnahme, Auswertung (erkennung/erkennung.js), Tempo wählen, dann eine gewöhnliche Aufnahme.
+   Ablauf: bereit, Aufnahme, Auswertung, Tempo wählen, dann eine gewöhnliche Aufnahme.
    Der Ton bleibt im Arbeitsspeicher und verschwindet beim Schliessen. */
 var MIC_MAX=300,micOpen=false,micRun=0,mic=null,micAudio=null,micRaw=null;
 function micStage(id){['micReady','micRun','micWork','micDone'].forEach(function(k){$(k).hidden=k!==id;});$('btnMicRetry').hidden=true;$('micMsg').textContent='';}
@@ -2662,7 +2664,7 @@ function micRelease(){
   m.ctx.close().catch(function(){});
   if(m.lock)m.lock.release().catch(function(){});
 }
-function closeMic(){micRun++;micRelease();micAudio=null;micOpen=false;$('mic').hidden=true;}
+function closeMic(){micRun++;micRelease();if(micStopBig)micStopBig('zu');micAudio=null;micOpen=false;$('mic').hidden=true;}
 async function startMic(){
   var run=++micRun,stream,m;
   $('btnMicStart').disabled=true;
@@ -2702,34 +2704,72 @@ async function micDecode(blob,bpm,run){
   if(run!==micRun)return;
   micStage('micWork');$('micWorkText').textContent='Der Ton wird vorbereitet.';$('micProg').removeAttribute('value');
   try{
-    /* decodeAudioData rechnet gleich auf die Abtastrate des Modells um */
-    var b=await new OfflineAudioContext(1,1,22050).decodeAudioData(await blob.arrayBuffer()),a=b.getChannelData(0);
+    /* decodeAudioData rechnet gleich auf die Abtastrate des Klaviermodells um */
+    var b=await new OfflineAudioContext(1,1,44100).decodeAudioData(await blob.arrayBuffer()),a=b.getChannelData(0);
     if(run!==micRun)return;
     micAudio={data:a,bpm:bpm};
   }catch(e){if(run===micRun)micFail('Die Aufnahme lässt sich nicht lesen. Bitte nimm nochmals auf.');return;}
   micAnalyse();
 }
+/* Klaviermodell (erkennung/klavier): genauer, braucht aber einmalig rund 36 MB und mehr Rechenzeit.
+   Läuft in einem Worker, der danach beendet wird, damit der Speicher wieder frei ist. */
+var micStopBig=null;
+function micBig(audio,step){
+  return new Promise(function(ok,no){
+    var w=new Worker('erkennung/klavier/klavier.js',{type:'module'}),dog=0,lock=null,over=false;
+    function end(){over=true;clearTimeout(dog);w.terminate();micStopBig=null;if(lock)lock.release().catch(function(){});}
+    function fail(why){if(over)return;end();no(new Error(why));}
+    function alive(){clearTimeout(dog);dog=setTimeout(function(){fail('still');},120000);}
+    micStopBig=fail;alive();
+    if(navigator.wakeLock)navigator.wakeLock.request('screen').then(function(l){if(over)l.release();else lock=l;}).catch(function(){});
+    w.onerror=function(){fail('fehler');};
+    w.onmessage=function(e){
+      if(over)return;alive();var m=e.data;
+      if(m.error)fail('fehler');else if(m.done){end();ok(m.done.notes);}else step(m);
+    };
+    w.postMessage({audio:audio});
+  });
+}
+/* Kleines Modell (Basic Pitch) als Ersatz */
+async function micSmall(audio,run){
+  $('micProg').removeAttribute('value');$('micWorkText').textContent='Die Erkennung wird geladen.';
+  if(!window.Tonerkennung)await loadScript('erkennung/erkennung.js');
+  var c=new OfflineAudioContext(1,Math.ceil(audio.length/2),22050),b=c.createBuffer(1,audio.length,44100),s=c.createBufferSource();
+  b.copyToChannel(audio,0);s.buffer=b;s.connect(c.destination);s.start();
+  var raw=await Tonerkennung.analyse((await c.startRendering()).getChannelData(0),'erkennung/model.json',function(p){
+    if(run!==micRun)return;$('micProg').value=p;$('micWorkText').textContent='Töne werden erkannt: '+Math.round(p*100)+' %';
+  },function(){return run!==micRun;});
+  return raw&&Tonerkennung.notes(raw);
+}
 async function micAnalyse(){
-  var run=++micRun,a=micAudio,raw,notes;
-  micStage('micWork');$('micProg').removeAttribute('value');$('micWorkText').textContent='Die Erkennung wird geladen.';
+  var run=++micRun,a=micAudio,notes=null,why='';
+  micStage('micWork');$('micProg').removeAttribute('value');$('micWorkText').textContent='Das Klaviermodell wird vorbereitet.';$('btnMicSmall').hidden=false;
   try{
-    if(!window.Tonerkennung)await loadScript('erkennung/erkennung.js');
-    raw=await Tonerkennung.analyse(a.data,'erkennung/model.json',function(p){
-      if(run!==micRun)return;$('micProg').value=p;$('micWorkText').textContent='Töne werden erkannt: '+Math.round(p*100)+' %';
-    },function(){return run!==micRun;});
-    if(run!==micRun||!raw)return;
-    notes=tidyMic(Tonerkennung.notes(raw));
-  }catch(e){if(run===micRun)micFail('Die Auswertung hat nicht geklappt. Beim ersten Mal braucht sie eine Internetverbindung. Deine Aufnahme ist noch da.',true);return;}
+    notes=micTrim(await micBig(a.data,function(m){
+      if(m.step==='vorbereiten'||!m.p)$('micProg').removeAttribute('value');else $('micProg').value=m.p;
+      $('micWorkText').textContent=m.step==='laden'?'Das Klaviermodell wird einmalig geladen: '+Math.round(m.p*100)+' %':m.step==='rechnen'&&m.p?'Töne werden erkannt: '+Math.round(m.p*100)+' %':m.step==='rechnen'?'Töne werden erkannt.':'Das Klaviermodell wird vorbereitet.';
+    }));
+  }catch(e){why=e.message;}
+  if(run!==micRun)return;
+  $('btnMicSmall').hidden=true;
+  if(!notes){
+    try{
+      notes=await micSmall(a.data,run);
+      if(run!==micRun||!notes)return;
+      notes=tidyMic(notes);
+    }catch(e){if(run===micRun)micFail('Die Auswertung hat nicht geklappt. Beim ersten Mal braucht sie eine Internetverbindung. Deine Aufnahme ist noch da.',true);return;}
+  }
   if(!notes.length){micFail('Es wurden keine Töne erkannt. Geh näher ans Klavier und nimm nochmals auf.');return;}
-  micRaw={id:null,notes:notes,bpm:a.bpm||guessBpm(notes),given:!!a.bpm,meter:prefs.meter};
+  micRaw={id:null,notes:notes,bpm:a.bpm||guessBpm(notes),given:!!a.bpm,meter:prefs.meter,small:why};
   micAudio=null;micResult();
 }
 function micResult(){
   micStage('micDone');
   $('micFound').textContent=micRaw.notes.length+(micRaw.notes.length===1?' Ton':' Töne')+' erkannt. '+(micRaw.saved?'Wähle das passende Tempo.':micRaw.given?'Das Tempo ist das vom Lichttakt.':'Das Tempo ist geschätzt.');
+  $('micSmallNote').hidden=!micRaw.small;$('micSmallNote').textContent=micRaw.small==='wahl'?'Ausgewertet mit dem kleinen, ungenaueren Modell.':'Das genaue Klaviermodell liess sich auf diesem Gerät nicht laden oder ausführen. Ausgewertet hat das kleine, ungenauere Modell.';
   $('micBpm').value=micRaw.bpm;$('micMeter').value=micRaw.meter;$('micGrid').value=micRaw.grid||prefs.grid;$('micGridNote').hidden=true;micBpmShow();$('btnMicMake').focus();
 }
-/* Typische Fehler der Erkennung: Geräusche beim Hinlegen des Geräts, ein leises kurzes Echo eine Oktave höher
+/* Typische Fehler des kleinen Modells: Geräusche beim Hinlegen des Geräts, ein leises kurzes Echo eine Oktave höher
    und ein Einsatz, der in zwei Stücke zerfällt. */
 function tidyMic(notes){
   var out=[];
@@ -2738,7 +2778,10 @@ function tidyMic(notes){
     out.push({n:o.n,v:o.v,t:o.t,d:o.d});
   });
   out=out.filter(function(o){return !out.some(function(u){return u.n===o.n-12&&Math.abs(u.t-o.t)<60&&o.d<u.d*.5&&o.v<u.v-12;});});
-  /* Wenige Töne, dann mindestens drei Sekunden Stille: Die Musik beginnt erst danach */
+  return micTrim(out);
+}
+/* Wenige Töne, dann mindestens drei Sekunden Stille: Die Musik beginnt erst danach */
+function micTrim(out){
   for(var k=Math.min(6,Math.floor(out.length*.15));k>0;k--)if(out[k].t-Math.max.apply(null,out.slice(0,k).map(function(o){return o.t+o.d;}))>=3000)return out.slice(k);
   return out;
 }
@@ -2805,6 +2848,7 @@ $('btnMicStart').addEventListener('click',startMic);
 $('btnMicStop').addEventListener('click',stopMic);
 $('btnMicClose').addEventListener('click',closeMic);
 $('btnMicRetry').addEventListener('click',micAnalyse);
+$('btnMicSmall').addEventListener('click',function(){if(micStopBig)micStopBig('wahl');});
 $('btnMicMake').addEventListener('click',makeMic);
 function reopenMic(){if(!micRaw||recState)return;stopDemo();micOpen=true;$('mic').hidden=false;micResult();}
 function retimeRec(r){micRaw={id:r.id,saved:true,notes:JSON.parse(JSON.stringify(r.notes)),bpm:r.bpm,meter:r.meter||4,grid:r.grid};reopenMic();}

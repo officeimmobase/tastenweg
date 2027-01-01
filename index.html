@@ -190,6 +190,10 @@ html[data-view="keys"] .kb{height:clamp(170px,46vh,340px)}
 .loopband line{stroke:var(--brass);stroke-width:2.5}
 .hands .nb-clef+.nb-clef{margin-left:.45em}
 .hands .off{opacity:.25}
+.tempo{display:inline-flex;align-items:center;gap:4px}
+.tempo button{min-width:44px}
+.tempo #btnTempo{min-width:5.2em;font-variant-numeric:tabular-nums lining-nums}
+.tempo #btnTempo.changed{border-color:var(--brass);font-weight:700}
 #btnLoop[aria-pressed="true"],#btnLyr[aria-pressed="true"]{border-color:var(--brass);box-shadow:inset 0 -3px 0 var(--brass);font-weight:700}
 .n .tm{display:none}
 .n.late .tm{display:block}
@@ -412,6 +416,7 @@ html.fs .stats dd{font-size:1.125rem}
         <button id="btnPrev" type="button" aria-label="Eine Note zurück">‹ Zurück</button>
         <button class="primary" id="btnDemo" type="button">Play</button>
         <button id="btnFwd" type="button" aria-label="Eine Note vor">Vor ›</button>
+        <span class="tempo" role="group" aria-label="Tempo"><button id="btnSlower" type="button" aria-label="Langsamer">−</button><button id="btnTempo" type="button">100 %</button><button id="btnFaster" type="button" aria-label="Schneller">+</button></span>
         <button id="btnReset" type="button">Von vorn</button>
         <button id="btnLoop" type="button" aria-pressed="false" title="Einen Abschnitt in einer Schlaufe üben">Schlaufe</button>
         <button class="hands" id="btnHands" type="button" hidden><span class="nb-clef">𝄞</span><span class="nb-clef">𝄢</span></button>
@@ -519,6 +524,13 @@ html.fs .stats dd{font-size:1.125rem}
         <label class="chk" for="optOct"><input id="optOct" type="checkbox" checked>Oktavzahlen</label>
         <label class="chk" for="optKeys"><input id="optKeys" type="checkbox" checked>Taste zeigen</label>
       </div>
+        </div>
+      </details>
+      <details class="setgrp" id="grpPlay">
+        <summary><h3>Mitspielen</h3><span class="grp-state" id="statePlay"></span></summary>
+        <div class="grp-in">
+      <div class="field-row"><label class="field" for="optCount">Einzähler<select id="optCount"><option value="2">Zwei Takte</option><option value="1">Ein Takt</option><option value="0">Aus</option></select></label></div>
+      <p>Nach «Play» zählt die App vor, damit du die Finger auf die Tasten legen kannst. Das Tempo stellst du neben «Play» ein.</p>
         </div>
       </details>
       <details class="setgrp" id="grpRec">
@@ -988,7 +1000,7 @@ function noteOpened(l){
 function load(l){
   noteOpened(l);
   if(recState)stopRecord();
-  stopDemo();if(lesson!==l){undoStack=[];}if(freshRec&&!(l.kind==='rec'&&l.rec.id===freshRec))freshRec=null;nbHide();if(lesson.id!==l.id)only='b';section=picking=null;loopButton();lesson=l;playX=0;buildScore();buildKeys();reset();paintPieceBar();
+  stopDemo();if(lesson!==l){undoStack=[];}if(freshRec&&!(l.kind==='rec'&&l.rec.id===freshRec))freshRec=null;nbHide();if(lesson.id!==l.id)only='b';section=picking=null;loopButton();lesson=l;playX=0;buildScore();buildKeys();reset();paintPieceBar();tempoUi();
 }
 function reset(){
   stopDemo();recent=[];pos=firstStep();rounds=0;done=false;got=[];navigated=false;wrong=(isRec()?recSteps:lesson.notes).map(function(){return 0;});times=[];
@@ -1082,13 +1094,13 @@ function paintHands(){
 }
 function setOnly(h){
   if(h===only||!isRec()||recState)return;
-  var playing=demoTimers.length>0,q=pos&&!done&&recSteps[pos]?recSteps[pos].q:0;
+  var playing=demoTimers.length>0,count=counting,q=pos&&!done&&recSteps[pos]?recSteps[pos].q:0;
   nbHide();stopDemo();only=h;keepScroll(buildScore);reset();
   if(q&&!done){
     while(pos<lastStep()&&recSteps[pos].q<q)pos++;
     navigated=pos>firstStep();paintNotes();paintNext();promptNext();
   }
-  if(playing)startPlay();
+  if(playing)startPlay(count);
 }
 function pressChord(n){
   var st=recSteps[pos];
@@ -1147,15 +1159,17 @@ function finish(){
   say('right',lesson.title+' geschafft',r.first+' von '+r.count+' Noten sofort richtig. „Von vorn“ startet die Übung neu.');
 }
 /* ---------- Eingang vom Piano ---------- */
-var sounding={};
+var sounding={},held={};
 function noteOn(n,vel,fromScreen){
-  if(demoTimers.length)demoStopAt=performance.now();
-  stopDemo();
-  stage.press(n);
+  /* Läuft das Stück, spielt man mit: Die Töne halten es nicht an und werden nicht bewertet. */
+  var along=demoTimers.length>0&&!soloBtn&&!micOpen&&!refArm&&!recState&&!settingsOpen&&!chatOpen&&!homeOpen&&!projOpen&&!libOpen&&!ins;
+  if(!along){if(demoTimers.length)demoStopAt=performance.now();stopDemo();}
+  stage.press(n);held[n]=true;
   var k=keys[n];if(k)k.classList.add('down');
   $('played').textContent='Gespielt: '+noteName(n);
   $('vel').style.width=Math.round(vel/127*100)+'%';
   if(fromScreen){if(outConnected())sendOut([0x90,n,vel]);else sounding[n]=tone(n,vel);}
+  if(along){if(!fromScreen)trackInput(n,-1);return;}
   if(micOpen)return;
   if(refArm&&!recState){setRef(n);return;}
   if(recState){captureOn(n,vel);if(!fromScreen)trackInput(n,-1);return;}
@@ -1170,7 +1184,7 @@ function noteOn(n,vel,fromScreen){
 }
 function noteOff(n,fromScreen){
   if(recState)captureOff(n);
-  stage.release(n);
+  stage.release(n);delete held[n];
   var k=keys[n];if(k)k.classList.remove('down');
   if(fromScreen){if(outConnected())sendOut([0x80,n,0]);if(sounding[n]){sounding[n]();delete sounding[n];}}
 }
@@ -1262,9 +1276,9 @@ function connectBle(){
 }
 
 /* ---------- Vorspielen ---------- */
-var demoTimers=[],demoOff=null,demoStopAt=-1,soloBtn=null;
+var demoTimers=[],demoOff=null,demoStopAt=-1,soloBtn=null,counting=false;
 function stopDemo(){
-  demoTimers.forEach(clearTimeout);demoTimers=[];
+  demoTimers.forEach(clearTimeout);demoTimers=[];countEnd();
   if(demoOff){demoOff();demoOff=null;}
   if(soloBtn){soloBtn.textContent='Anhören';soloBtn=null;}
   Object.keys(keys).forEach(function(k){keys[k].classList.remove('down');});
@@ -1289,33 +1303,65 @@ function followPlay(t){
   paintNext();
 }
 function clearLate(){stepGroups().forEach(function(els){els.forEach(function(el){delete el.dataset.late;});});}
-function startPlay(){
+function countEnd(){if(!counting)return;counting=false;sayEl.setAttribute('aria-live','polite');}
+/* Einzähler: ganze Takte bis zum ersten Ton. Beginnt das Stück mitten im Takt, zählt er trotzdem auf den richtigen Schlag. Zeiten wie in der Aufnahme, ohne Tempowahl. */
+function countBeats(q,u,shift,per){
+  var out=[],end=Math.ceil(q/4-1e-6),n=prefs.count*per;
+  for(var b=end-n;b<end;b++)out.push({t:b*4*u+shift,beat:((b%per)+per)%per+1,left:end-b});
+  return out;
+}
+function startPlay(count){
   navigated=true;
   $('btnDemo').textContent='Pause';
-  if(!isRec()){var L=pieceAsRec();playRec({notes:L.notes.slice(0,lastStep()+1),pedal:[]},false,stepTimes()[pos]||0);return;}
-  /* Auswahl nach der Stelle in den Noten, nicht nach der Zeit: ein etwas zu früh gespielter Ton gehört trotzdem dazu */
-  var r=lesson.rec,q=recSteps[pos].q,notes=grand.T.items.filter(function(o){return o.q>=q&&(!section||o.q<=section.b)&&(only==='b'||o.staff===only);}).map(function(o){return r.notes[o.i];});
-  var end=section?Math.max.apply(null,notes.map(function(o){return o.t+o.d;})):Infinity;
-  playRec({notes:notes,pedal:(r.pedal||[]).filter(function(p){return p.t<=end;})},false,pos?Math.min.apply(null,notes.map(function(o){return o.t;})):0);
+  var notes,pedal=[],from=0,beats=[],q;
+  if(!isRec()){
+    notes=pieceAsRec().notes.slice(0,lastStep()+1);from=stepTimes()[pos]||0;
+    q=lesson.notes.slice(0,pos).reduce(function(m,o){return m+o.beats*4;},0);
+    if(count)beats=countBeats(q,15000/lesson.tempo,0,4);
+  }else{
+    /* Auswahl nach der Stelle in den Noten, nicht nach der Zeit: ein etwas zu früh gespielter Ton gehört trotzdem dazu */
+    var r=lesson.rec;q=recSteps[pos].q;
+    notes=grand.T.items.filter(function(o){return o.q>=q&&(!section||o.q<=section.b)&&(only==='b'||o.staff===only);}).map(function(o){return r.notes[o.i];});
+    var end=section?Math.max.apply(null,notes.map(function(o){return o.t+o.d;})):Infinity;
+    pedal=(r.pedal||[]).filter(function(p){return p.t<=end;});
+    if(pos)from=Math.min.apply(null,notes.map(function(o){return o.t;}));
+    if(count)beats=countBeats(q,grand.u,grand.shift,grand.T.per);
+  }
+  playRec({notes:notes,pedal:pedal},false,from,100/tempoOf(),beats);
 }
-function demo(){
+/* Tempo in Prozent, für jedes Stück gemerkt */
+function tempoOf(){return prefs.tempo[pieceId()]||100;}
+function tempoUi(){
+  var t=tempoOf(),b=$('btnTempo');
+  b.textContent=t+' %';b.classList.toggle('changed',t!==100);
+  b.title=t===100?'Tempo des Stücks':'Zurück auf 100 %';b.setAttribute('aria-label','Tempo '+t+' %'+(t===100?'':'. Antippen stellt 100 % ein.'));
+  $('btnSlower').disabled=t<=30;$('btnFaster').disabled=t>=120;
+}
+function setTempo(t){
+  t=Math.max(30,Math.min(120,t));if(t===tempoOf())return;
+  var playing=demoTimers.length>0&&!soloBtn,count=counting;
+  if(t===100)delete prefs.tempo[pieceId()];else prefs.tempo[pieceId()]=t;
+  savePrefs();tempoUi();
+  if(playing){stopDemo();startPlay(count);}
+}
+function demo(quick){
   if(demoTimers.length){stopDemo();paintNotes();paintNext();if(!done)promptNext();return;}
   if(!stepCount())return;
   if(done)reset();
   if(done)return;
   if(picking)toggleLoop();
-  startPlay();
+  startPlay(quick!==true);
 }
 function navigate(delta){
   var count=stepCount();
   if(!count||recState||lastStep()<firstStep())return;
-  var playing=demoTimers.length>0;
+  var playing=demoTimers.length>0,count=counting;
   stopDemo();
   var from=done?count:pos,to=Math.max(firstStep(),Math.min(lastStep(),from+delta));
-  if(to===pos&&!done)return playing?startPlay():undefined;
+  if(to===pos&&!done)return playing?startPlay(count):undefined;
   done=false;got=[];navigated=true;pos=to;clearLate();
   for(var i=pos;i<count;i++){wrong[i]=0;delete times[i];}
-  if(playing)startPlay();
+  if(playing)startPlay(count);
   else{paintNotes();paintNext();promptNext();}
 }
 function holdButton(el,fn){
@@ -1340,7 +1386,10 @@ $('btnBle').addEventListener('click',connectBle);
 $('btnReset').addEventListener('click',reset);
 $('btnLoop').addEventListener('click',toggleLoop);
 $('btnHands').addEventListener('click',function(){setOnly({b:'r',r:'l',l:'b'}[only]);});
-$('btnDemo').addEventListener('click',demo);
+$('btnDemo').addEventListener('click',function(){demo();});
+$('btnSlower').addEventListener('click',function(){setTempo(tempoOf()-10);});
+$('btnFaster').addEventListener('click',function(){setTempo(tempoOf()+10);});
+$('btnTempo').addEventListener('click',function(){setTempo(100);});
 holdButton($('btnPrev'),function(){navigate(-1);});
 holdButton($('btnFwd'),function(){navigate(1);});
 $('btnRec').addEventListener('click',function(){if(recState){toggleRecord();return;}if(homeOpen||libOpen||projOpen)showPractice();toggleRecord();});
@@ -1412,8 +1461,8 @@ document.addEventListener('mousemove',function(e){
 });
 
 /* Ansicht und Notengrösse */
-var prefs={view:'both',zoom:100,seq:{},bpm:80,meter:4,grid:2,model:'claude-sonnet-5-5',oct:true,ref:null,lbl:100,seqBtn:false,theme:'system',fav:[],lyr:true};
-try{var sp=JSON.parse(localStorage.getItem('tastenweg-prefs')||'{}');if(sp.lyr===false)prefs.lyr=false;if(sp.view)prefs.view=sp.view;if(sp.zoom)prefs.zoom=Math.min(200,Math.max(25,Math.round(sp.zoom/25)*25));if(sp.seq)prefs.seq=sp.seq;if(sp.bpm)prefs.bpm=sp.bpm;if(sp.meter)prefs.meter=sp.meter;if(sp.grid)prefs.grid=sp.grid;if(sp.model)prefs.model=sp.model;if(sp.oct===false)prefs.oct=false;if(typeof sp.ref==='number')prefs.ref=sp.ref;if(sp.lbl)prefs.lbl=sp.lbl;if(sp.seqBtn)prefs.seqBtn=true;if(sp.theme)prefs.theme=sp.theme;if(Array.isArray(sp.fav))prefs.fav=sp.fav;}catch(e){}
+var prefs={view:'both',zoom:100,seq:{},bpm:80,meter:4,grid:2,model:'claude-sonnet-5-5',oct:true,ref:null,lbl:100,seqBtn:false,theme:'system',fav:[],lyr:true,count:2,tempo:{}};
+try{var sp=JSON.parse(localStorage.getItem('tastenweg-prefs')||'{}');if(sp.lyr===false)prefs.lyr=false;if(sp.view)prefs.view=sp.view;if(sp.zoom)prefs.zoom=Math.min(200,Math.max(25,Math.round(sp.zoom/25)*25));if(sp.seq)prefs.seq=sp.seq;if(sp.bpm)prefs.bpm=sp.bpm;if(sp.meter)prefs.meter=sp.meter;if(sp.grid)prefs.grid=sp.grid;if(sp.model)prefs.model=sp.model;if(sp.oct===false)prefs.oct=false;if(typeof sp.ref==='number')prefs.ref=sp.ref;if(sp.lbl)prefs.lbl=sp.lbl;if(sp.seqBtn)prefs.seqBtn=true;if(sp.theme)prefs.theme=sp.theme;if(Array.isArray(sp.fav))prefs.fav=sp.fav;if(sp.count===0||sp.count===1)prefs.count=sp.count;if(sp.tempo&&typeof sp.tempo==='object')prefs.tempo=sp.tempo;}catch(e){}
 function isFav(k){return prefs.fav.indexOf(k)>=0;}
 function toggleFav(k){if(isFav(k))prefs.fav=prefs.fav.filter(function(x){return x!==k;});else prefs.fav=[k].concat(prefs.fav);savePrefs();}
 function dropFav(k){if(isFav(k)){prefs.fav=prefs.fav.filter(function(x){return x!==k;});savePrefs();}}
@@ -1437,12 +1486,14 @@ function applyPrefs(){
   $('zoomVal').textContent=prefs.zoom+' %';
   $('optBpm').value=prefs.bpm;$('bpmVal').textContent=prefs.bpm+' BPM';
   $('optMeter').value=prefs.meter;$('optGrid').value=gridOf(isRec()&&lesson.rec);$('optModel').value=prefs.model;$('optOct').checked=prefs.oct;refButton();
+  $('optCount').value=prefs.count;tempoUi();
   $('optLbl').value=prefs.lbl;$('lblVal').textContent=prefs.lbl+' %';
   paintNotes();
 }
 viewBtns.forEach(function(b){b.addEventListener('click',function(){prefs.view=b.dataset.view;savePrefs();applyPrefs();});});
 $('optZoom').addEventListener('input',function(e){prefs.zoom=+e.target.value;savePrefs();applyPrefs();});
 $('optBpm').addEventListener('input',function(e){prefs.bpm=+e.target.value;savePrefs();applyPrefs();});
+$('optCount').addEventListener('change',function(e){prefs.count=+e.target.value;savePrefs();});
 $('optMeter').addEventListener('change',function(e){prefs.meter=+e.target.value;savePrefs();});
 /* Ein Stück kann seine kürzeste Note selbst mitbringen (rec.grid). Dann gilt die Auswahl nur für dieses Stück. */
 function showSplit(){
@@ -1470,6 +1521,7 @@ function setState(id,text,err){var el=$('state'+id);el.textContent=text;el.class
 function paintStates(){
   var n=ACTIONS.filter(function(a){return prefs.seq[a.id]&&prefs.seq[a.id].length;}).length;
   setState('View',$('view'+prefs.view.charAt(0).toUpperCase()+prefs.view.slice(1)).textContent);
+  setState('Play',['Kein Einzähler','Ein Takt Einzähler','Zwei Takte Einzähler'][prefs.count]);
   setState('Rec',prefs.bpm+' BPM, '+prefs.meter+'/4');
   setState('Seq',n?n+' festgelegt':'Keine festgelegt');
   setState('Claude',apiKey?'Schlüssel gespeichert':'Kein Schlüssel');
@@ -1772,7 +1824,7 @@ function removeChat(key){
   if(db){try{db.transaction('chats','readwrite').objectStore('chats').delete(key);}catch(e){}}
 }
 function removeRecording(x){
-  recordings=recordings.filter(function(o){return o.id!==x.id;});syncDrop(recPath(x.id));dropFav('r'+x.id);
+  recordings=recordings.filter(function(o){return o.id!==x.id;});syncDrop(recPath(x.id));delete prefs.tempo['r'+x.id];dropFav('r'+x.id);
   if(db){try{db.transaction('recordings','readwrite').objectStore('recordings').delete(x.id);}catch(e){}}
   if(isRec()&&lesson.rec.id===x.id){load(LESSONS[0]);selId=pieceId();}
   renderLib();
@@ -1867,9 +1919,10 @@ function moveHead(t){
   var ph=$('ph');if(ph){ph.setAttribute('x1',x);ph.setAttribute('x2',x);}
   paintNotes();
 }
-function playRec(r,solo,from){
-  from=from||0;
-  var all=r.notes.filter(function(o){return o.t>=from-25;}),lo=from||r.notes.reduce(function(m,o){return Math.min(m,o.t);},0),lead=200-lo,sounding={},last=0,seq=0,t0=performance.now(),base=null,AHEAD=100;
+/* slow streckt alle Zeiten (2 = halbes Tempo). beats sind die Schläge des Einzählers, sie liegen vor dem ersten Ton. */
+function playRec(r,solo,from,slow,beats){
+  from=from||0;slow=slow||1;beats=beats||[];
+  var all=r.notes.filter(function(o){return o.t>=from-25;}),lo=beats.length?beats[0].t:from||r.notes.reduce(function(m,o){return Math.min(m,o.t);},0),sounding={},last=0,seq=0,t0=performance.now(),base=null,AHEAD=100;
   /* Browser-Timer treffen nur auf 10 bis 20 ms genau, das ruckelt. Darum rechnet jeder Ton seinen Einsatz auf der Audiouhr aus, der Timer kommt nur etwas früher. */
   function clock(ms){
     if(!getCtx())return 0;
@@ -1877,10 +1930,20 @@ function playRec(r,solo,from){
     if(base===null||Math.abs(est-base)>0.06)base=est;
     return base+ms/1000;
   }
-  function off(key){var s=sounding[key];if(!s)return;delete sounding[key];if(s.stop){if(!s.ended)s.stop();}else if(outConnected())sendOut([0x80,s.n,0]);var k=keys[s.n];if(k)k.classList.remove('down');}
+  function off(key){var s=sounding[key];if(!s)return;delete sounding[key];if(s.stop){if(!s.ended)s.stop();}else if(outConnected())sendOut([0x80,s.n,0]);var k=keys[s.n];if(k&&!held[s.n])k.classList.remove('down');}
+  function when(t){return 200+(t-lo)*slow;}
   getCtx();
+  if(beats.length){
+    counting=true;sayEl.setAttribute('aria-live','off');
+    beats.forEach(function(b){
+      var at=when(b.t);
+      demoTimers.push(setTimeout(function(){clickAt(clock(at),b.beat===1);},at-AHEAD));
+      demoTimers.push(setTimeout(function(){say('','Einzählen: '+b.beat,b.left===1?'Gleich geht es los.':'Noch '+b.left+' Schläge, Finger auf die Tasten.');},at));
+    });
+    demoTimers.push(setTimeout(function(){countEnd();say('','Spiel mit: '+lesson.title,'Tempo '+tempoOf()+' %');},when(Math.min.apply(null,all.map(function(o){return o.t;})))));
+  }
   all.forEach(function(o){
-    var key=++seq,at=o.t+lead,to=at+o.d;
+    var key=++seq,at=when(o.t),to=at+o.d*slow;
     last=Math.max(last,to);
     demoTimers.push(setTimeout(function(){if(!outConnected())sounding[key]={n:o.n,stop:tone(o.n,o.v,clock(at))};},at-AHEAD));
     demoTimers.push(setTimeout(function(){var s=sounding[key];if(s&&s.stop){s.stop(clock(to));s.ended=true;}},to-AHEAD));
@@ -1892,7 +1955,7 @@ function playRec(r,solo,from){
     },at));
     demoTimers.push(setTimeout(function(){off(key);},to));
   });
-  (r.pedal||[]).filter(function(p){return p.t>=from;}).forEach(function(p){demoTimers.push(setTimeout(function(){if(outConnected())sendOut([0xB0,64,p.v]);},p.t+lead));});
+  (r.pedal||[]).filter(function(p){return p.t>=from;}).forEach(function(p){demoTimers.push(setTimeout(function(){if(outConnected())sendOut([0xB0,64,p.v]);},Math.max(0,when(p.t))));});
   demoOff=function(){Object.keys(sounding).forEach(off);if(outConnected())sendOut([0xB0,64,0]);};
   demoTimers.push(setTimeout(function(){if(demoOff){demoOff();demoOff=null;}demoTimers=[];
     if(solo)stopDemo();
@@ -2584,7 +2647,7 @@ function validRecording(r){
   return r&&typeof r.id==='number'&&typeof r.title==='string'&&r.bpm>0&&Array.isArray(r.notes)&&r.notes.every(function(o){return o&&o.n>=0&&o.n<=127&&isFinite(o.t)&&isFinite(o.d);});
 }
 function validChat(c){return !!(c&&c.key&&Array.isArray(c.log)&&(c.free?c.base===null:validRecording(c.base)));}
-var PREF_KEYS=['view','zoom','bpm','meter','grid','model','oct','ref','lbl','theme','fav','lyr','seq'];
+var PREF_KEYS=['view','zoom','bpm','meter','grid','model','oct','ref','lbl','theme','fav','lyr','count','tempo','seq'];
 function takePrefs(p){
   PREF_KEYS.forEach(function(k){if(p[k]!==undefined&&(k!=='seq'||p.seq))prefs[k]=p[k];});
   savePrefs();applyPrefs();
@@ -3663,7 +3726,7 @@ function paintPieceBar(){
 $('btnRecPlay').addEventListener('click',function(){
   if(!isRec())return;
   if(demoTimers.length){stopDemo();paintNotes();paintNext();return;}
-  reset();demo();$('btnRecPlay').textContent='Anhalten';
+  reset();demo(true);$('btnRecPlay').textContent='Anhalten';
 });
 $('btnRecDiscard').addEventListener('click',function(){
   if(!isRec()||recState)return;

@@ -160,6 +160,13 @@ button.primary{background:var(--brass);color:var(--on-brass);border-color:var(--
 .zoom{display:flex;align-items:center;gap:8px;min-height:44px;font-size:.9375rem;flex:1 1 220px;min-width:0}
 .zoom input{flex:1 1 auto;min-width:0;height:28px;accent-color:var(--brass)}
 .zoom output{font-variant-numeric:tabular-nums;min-width:3.4em;text-align:right}
+/* Noten und Tastatur zusammen: zwei Drittel Noten, ein Drittel Klaviatur. --rest ist der Platz für Hinweiszeile, Abstände und, auf dem Handy, die erste Knopfreihe. */
+html[data-view="both"]{--rest:200px;--part:max(88px,calc((100vh - var(--navh,64px) - var(--rest))/3))}
+@supports (height:100svh){html[data-view="both"]{--part:max(88px,calc((100svh - var(--navh,64px) - var(--rest))/3))}}
+@media (min-width:700px){html[data-view="both"]{--rest:120px}}
+html[data-view="both"]:not(.fs) .score{height:calc(2*var(--part));display:flex;align-items:safe center;overflow:auto}
+html[data-view="both"]:not(.fs) .score svg{flex:none}
+html[data-view="both"]:not(.fs) .kb{height:var(--part)}
 html[data-view="keys"] .kb{height:clamp(170px,46vh,340px)}
 .score text{fill:var(--ink)}
 .staff line{stroke:var(--muted);stroke-width:1}
@@ -217,6 +224,7 @@ html[data-view="keys"] .kb{height:clamp(170px,46vh,340px)}
   body{padding-block:6px 12px}.app{gap:8px;max-width:none}h1{font-size:1.2rem}
   button{min-height:36px}.pill{min-height:28px}
   .score{--sh:120px}.kb{height:clamp(96px,30vh,150px)}
+  html[data-view="both"]{--part:100px}
   .say{min-height:0;flex-direction:row;align-items:baseline;flex-wrap:wrap;justify-content:flex-start;gap:0 10px}.say strong{font-size:1.05rem}.say span{font-size:.8125rem}
 }
 .seq-group{font:700 .875rem var(--body);color:var(--ink);margin:12px 0 0}
@@ -348,11 +356,11 @@ html.fs .topbar,html.fs .footbar{position:fixed;left:0;right:0;z-index:20;gap:8p
 html.fs .topbar{top:0;padding-top:calc(8px + env(safe-area-inset-top,0px));padding-bottom:8px;border-bottom:1px solid var(--line);transform:translateY(-100%)}
 html.fs .footbar{bottom:0;padding-top:8px;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);transform:translateY(100%);max-height:100%;overflow-y:auto}
 html.fs .topbar.show,html.fs .footbar.show{visibility:visible;transform:none}
-html.fs .score{--sh:34vh;flex:1 1 0;min-height:0;display:flex;align-items:safe center;overflow:auto;touch-action:pan-x pan-y}
+html.fs .score{--sh:34vh;flex:2 1 0;min-height:0;display:flex;align-items:safe center;overflow:auto;touch-action:pan-x pan-y}
 html.fs .score svg{flex:none}
 html.fs[data-view="notes"] .score{--sh:56vh}
-html.fs .kb{flex:none;height:clamp(96px,34vh,280px)}
-html.fs[data-view="keys"] .kb{flex:1 1 auto;height:auto;min-height:0}
+html.fs .kb{flex:1 1 0;height:auto;min-height:0}
+html.fs[data-view="both"] .kb{max-height:280px}
 html.fs .say{flex:none;min-height:0;flex-direction:row;align-items:baseline;flex-wrap:wrap;justify-content:flex-start;gap:0 10px}
 html.fs .say strong{font-size:1.05rem}
 html.fs .say span{font-size:.8125rem}
@@ -846,10 +854,15 @@ function buildScore(){
   paintLoop();
 }
 function stepGroups(){return isRec()?stepEls:noteEls.map(function(e){return [e];});}
+var fitH=0;
 function fitScore(){
   var svg=scoreEl.querySelector('svg');if(!svg)return;
-  if(!rootEl.classList.contains('fs')||scoreEl.hidden){svg.style.height='';return;}
-  svg.style.height=Math.max(60,(scoreEl.clientHeight-6)*prefs.zoom/100)+'px';
+  fitH=scoreEl.clientHeight;
+  if(scoreEl.hidden||(!isFs()&&prefs.view!=='both')){svg.style.height='';return;}
+  var h=scoreEl.clientHeight-6;
+  /* Ein einzelnes Notensystem würde auf dem Handy so gross, dass nur zwei Noten Platz hätten. Rund vier sollen sichtbar bleiben. */
+  if(!isFs()&&!isRec())h=Math.min(h,scoreEl.clientWidth/230*svg.viewBox.baseVal.height);
+  svg.style.height=Math.max(60,h*prefs.zoom/100)+'px';
 }
 function paintNotes(){
   fitScore();
@@ -3345,7 +3358,10 @@ function updateTabs(){
   [].forEach.call(document.querySelectorAll('.tabs [data-tab]'),function(b){if(b.dataset.tab===cur)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
 }
 function showPractice(){if(homeOpen)closeHome();if(libOpen)closeLib();if(projOpen)closeProjects();updateTabs();}
-function syncNav(){rootEl.style.setProperty('--navh',isFs()?'0px':$('topbar').offsetHeight+'px');}
+function syncNav(){
+  rootEl.style.setProperty('--navh',isFs()?'0px':$('topbar').offsetHeight+'px');
+  if((isFs()||prefs.view==='both')&&Math.abs(scoreEl.clientHeight-fitH)>1)paintNotes();
+}
 if(window.ResizeObserver)new ResizeObserver(syncNav).observe($('topbar'));
 document.addEventListener('fullscreenchange',syncNav);
 window.addEventListener('resize',syncNav);

@@ -346,6 +346,9 @@ button:disabled{opacity:.55;cursor:default}
 .file-btn:focus-within{outline:3px solid var(--brass);outline-offset:2px}
 .msg{font-size:.875rem;margin-top:6px}
 .msg.err{color:var(--bad)}.msg.ok{color:var(--good)}
+.panel .share-note{margin:0;padding:0 12px 10px;font-size:.875rem}.panel .share-note.err{color:var(--bad)}.panel .share-note.ok{color:var(--good)}
+#join{z-index:40}
+#joinDone{display:grid;gap:12px}
 #mic{z-index:40}
 #mic .mic-time{color:var(--ink);font:700 3rem/1 var(--display);font-variant-numeric:tabular-nums lining-nums;margin:0}
 .mic-level{height:12px;border-radius:6px;background:var(--line);overflow:hidden}
@@ -573,6 +576,31 @@ html.fs .stats dd{font-size:1.125rem}
       <p>Den Schlüssel überträgst du per QR-Code unter «Daten und Geräte».</p>
         </div>
       </details>
+      <details class="setgrp" id="grpShare">
+        <summary><h3>Stücke teilen</h3><span class="grp-state" id="stateShare"></span></summary>
+        <div class="grp-in">
+      <p>Einzelne Stücke liegen als Kopie in einem gemeinsamen Gäste-Repository. Deine Originale bleiben davon unberührt.</p>
+      <p class="msg" id="shareMsg" role="status"></p>
+      <div id="shareOn" hidden>
+        <label class="field" for="optShareName">Dein Name</label>
+        <div class="key-row"><input id="optShareName" type="text" maxlength="30" autocomplete="off" placeholder="So sehen ihn die anderen"></div>
+        <div class="key-row">
+          <button class="primary" id="btnInvite" type="button">Einladungslink senden</button>
+          <button id="btnShareOff" type="button">Auf diesem Gerät trennen</button>
+        </div>
+        <p id="inviteNote">Wer den Link hat, kann geteilte Stücke lesen, ändern und löschen. Zum Sperren löschst du den Token <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">bei GitHub</a>.</p>
+      </div>
+      <details class="setsub" id="shareSetup">
+        <summary>Gäste-Repository und Token</summary>
+        <p>Nimm einen eigenen Token mit Ablaufdatum, der nur für das Gäste-Repository gilt und das Recht «Contents: Read and write» hat. Er steckt im Einladungslink.</p>
+        <div class="key-row">
+          <input id="optShareRepo" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Gäste-Repository" placeholder="konto/repository">
+          <input id="optShareToken" type="password" autocomplete="off" spellcheck="false" aria-label="Token für das Gäste-Repository" placeholder="github_pat_…">
+          <button class="primary" id="btnShareOn" type="button">Verbinden</button>
+        </div>
+      </details>
+        </div>
+      </details>
       <details class="setgrp" id="grpData">
         <summary><h3>Daten und Geräte</h3><span class="grp-state" id="stateData"></span></summary>
         <div class="grp-in">
@@ -681,6 +709,25 @@ html.fs .stats dd{font-size:1.125rem}
   </div>
 </div>
 
+<div class="panel" id="join" role="dialog" aria-modal="true" aria-labelledby="joinTitle" hidden>
+  <div class="panel-in">
+    <div class="panel-head"><h2 id="joinTitle">Einladung zum Teilen</h2><button id="btnJoinClose" type="button">Abbrechen</button></div>
+    <form class="ly-form" id="joinForm">
+      <p>Du kannst hier Klavierstücke einspielen und sie teilen. Aufnahmen bleiben auf diesem Gerät, bis du bei einem Stück auf «Teilen» tippst.</p>
+      <label for="joinName">Dein Name</label>
+      <div class="key-row"><input id="joinName" type="text" maxlength="30" autocomplete="off" placeholder="So sehen ihn die anderen"></div>
+      <div class="ly-acts"><button class="primary" id="btnJoin" type="submit">Mitmachen</button></div>
+      <p class="msg" id="joinMsg" role="status"></p>
+    </form>
+    <section id="joinDone" hidden>
+      <p>Du bist dabei. So teilst du ein Stück:</p>
+      <p>1. Nimm es mit dem roten Knopf oben (Piano über Bluetooth) oder mit «Mit Mikrofon aufnehmen» in der Bibliothek auf.</p>
+      <p>2. Speichere es, öffne die Bibliothek und tippe beim Stück auf «Teilen».</p>
+      <div class="ly-acts"><button class="primary" id="btnJoinLib" type="button">Zur Bibliothek</button></div>
+    </section>
+  </div>
+</div>
+
 <div class="scan" id="scan" role="dialog" aria-label="QR-Code scannen" hidden>
   <video id="scanVideo" playsinline muted></video>
   <div class="scan-foot"><p>Richte die Kamera auf den QR-Code am anderen Gerät.</p><button id="btnScanStop" type="button">Abbrechen</button></div>
@@ -758,6 +805,7 @@ html.fs .stats dd{font-size:1.125rem}
     <p class="lib-search" id="libSearch" aria-live="polite"></p>
     <div class="lib-cmds" id="libCmds"></div>
     <section class="fav-sec" id="libFavSec"><h3 id="libFavHead">Favoriten</h3><div class="lib-list" id="libFav"></div></section>
+    <section class="fav-sec" id="libSharedSec" hidden><div class="sec-head"><h3 id="libSharedHead">Geteilte Stücke</h3><button class="more" id="btnSharedLoad" type="button">Aktualisieren</button></div><p class="msg" id="sharedMsg" role="status"></p><div class="lib-list" id="libShared"></div></section>
     <div class="lib-lists">
       <section class="lib-list"><h3 id="libRecHead">Meine Stücke</h3><button class="mic-open" id="btnMicLib" type="button"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>Mit Mikrofon aufnehmen</button><div class="lib-list" id="libRec"></div></section>
       <section class="lib-list"><h3 id="libExHead">Übungsstücke</h3><div class="lib-list" id="libEx"></div></section>
@@ -1536,15 +1584,16 @@ function paintStates(){
   setState('Rec',prefs.bpm+' BPM, '+prefs.meter+'/4');
   setState('Seq',n?n+' festgelegt':'Keine festgelegt');
   setState('Claude',apiKey?'Schlüssel gespeichert':'Kein Schlüssel');
+  setState('Share',share.token?'Verbunden':'Nicht verbunden');
   setState('Data',!ghToken?'Nicht verbunden':syncError?'Abgleich gestört':syncBusy?'Gleicht ab …':syncLast?'Abgeglichen':'Verbunden',!!(ghToken&&syncError));
 }
-function openSettings(){if(libOpen)closeLib();seqMsg={};showSplit();$('optGrid').value=gridOf(isRec()&&lesson.rec);showKey();showSync();setKeyMsg('','');setScanMsg('','');setBackupMsg('','');settingsOpen=true;panelEl.hidden=false;hideBars();renderSeqs();$('btnClose').focus();}
+function openSettings(){if(libOpen)closeLib();seqMsg={};showSplit();$('optGrid').value=gridOf(isRec()&&lesson.rec);showKey();showSync();showShare();setKeyMsg('','');setScanMsg('','');setBackupMsg('','');settingsOpen=true;panelEl.hidden=false;hideBars();renderSeqs();$('btnClose').focus();}
 function closeSettings(){hideQr();stopScan();$('linkBox').hidden=true;cancelRec();settingsOpen=false;panelEl.hidden=true;paintNotes();}
 $('btnSettings').addEventListener('click',openSettings);
 $('btnClose').addEventListener('click',closeSettings);
 $('grpSeq').addEventListener('toggle',function(){if(!this.open&&rec){cancelRec();renderSeqs();}});
 $('grpData').addEventListener('toggle',function(){if(!this.open)hideQr();});
-document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;if(!$('scan').hidden)stopScan();else if(!$('lyr').hidden)closeLyr();else if(micOpen)closeMic();else if(settingsOpen)closeSettings();else if(libOpen)closeLib();else if(chatOpen)closeChat();else if(homeOpen)closeHome();else if(projOpen)closeProjects();});
+document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;if(!$('scan').hidden)stopScan();else if(!$('join').hidden)closeJoin();else if(!$('lyr').hidden)closeLyr();else if(micOpen)closeMic();else if(settingsOpen)closeSettings();else if(libOpen)closeLib();else if(chatOpen)closeChat();else if(homeOpen)closeHome();else if(projOpen)closeProjects();});
 
 /* Tonfolgen */
 var GLOBAL=['home','demo','prev','fwd','reset','ref','record','library','full'],MENU=['next','confirm','back'];
@@ -1711,7 +1760,8 @@ function openLib(){
   if(projOpen)closeProjects();
   if(settingsOpen)closeSettings();
   stopDemo();hideBars();query=[];libLast=0;recent=[];renaming=null;confirmDel=null;mergeFrom=null;selId=pieceId();
-  libOpen=true;libEl.hidden=false;renderLib();updateTabs();
+  shareNote={};sharedDel=null;libOpen=true;libEl.hidden=false;renderLib();updateTabs();
+  if(share.token&&Date.now()-sharedAt>20000)loadShared();
 }
 function closeLib(){mergeFrom=null;libOpen=false;libEl.hidden=true;recent=[];paintNotes();updateTabs();}
 function libInput(tok){
@@ -1744,7 +1794,7 @@ function libItem(e,inFav){
   var b=document.createElement('button');b.type='button';b.className='open';
   var t=document.createElement('b');t.textContent=e.title;
   var s=document.createElement('small');s.textContent=e.sub+' · '+e.lead.slice(0,5).map(shortName).join(' ');
-  if(e.kind==='rec'){var bd=document.createElement('span');bd.className='badge'+(e.ai?' ai':'');bd.textContent=e.ai?'Von Claude':'Aufnahme';s.insertBefore(bd,s.firstChild);}
+  if(e.kind==='rec'){var bd=document.createElement('span');bd.className='badge'+(e.ai?' ai':'');bd.textContent=e.ai?'Von Claude':e.rec.from?'Von '+e.rec.from:'Aufnahme';s.insertBefore(bd,s.firstChild);}
   b.appendChild(t);b.appendChild(s);b.addEventListener('click',function(){openPiece(e);});
   box.appendChild(b);
   starBtn(box,e.id,e.title,renderLib);
@@ -1758,6 +1808,11 @@ function libItem(e,inFav){
     btn('Umbenennen',function(){renaming=e.rec.id;confirmDel=null;renderLib();});
     if(e.rec.source==='mikrofon')btn('Tempo ändern',function(){retimeRec(e.rec);});
     btn('Duplizieren',function(){duplicateRec(e.rec);});
+    if(share.token){
+      var busy=shareBusy[e.rec.id];
+      btn(busy?'Teilt …':sharedOf(e.rec.id)?'Erneut teilen':'Teilen',function(){shareRec(e.rec);});
+      if(busy)acts.lastChild.disabled=true;
+    }
     if(e.rec.chatKey&&chats[e.rec.chatKey])btn('Projekt öffnen',function(){openChat(chats[e.rec.chatKey],'lib');});
     btn('Zusammenführen',function(){mergeFrom=e.rec;confirmDel=null;renaming=null;renderLib();});
     if(!window.claude)btn('MIDI speichern',function(){saveMidi(e.rec);});
@@ -1765,6 +1820,8 @@ function libItem(e,inFav){
     else btn('Löschen',function(){confirmDel=e.rec.id;renaming=null;renderLib();});
   }
   box.appendChild(acts);
+  var sn=shareNote[e.rec.id];
+  if(sn){var sp=document.createElement('p');sp.className='msg share-note '+sn.kind;sp.setAttribute('role','status');sp.textContent=sn.text;box.appendChild(sp);}
   return box;
 }
 function renderLib(){
@@ -1786,6 +1843,7 @@ function renderLib(){
   if(!favs.length){var fp=document.createElement('p');fp.className='lib-empty';fp.textContent=query.length?'Kein Treffer.':'Tippe bei einem Stück auf ☆, um es hier abzulegen.';fb.appendChild(fp);}
   fill($('libEx'),ex,'Kein Treffer.');
   fill($('libRec'),rs,query.length?'Kein Treffer.':'Noch keine eigenen Stücke. Nimm etwas auf oder speichere einen Vorschlag von Claude.');
+  renderShared();
   var cmds=$('libCmds');cmds.textContent='';
   MENU.forEach(function(id){
     var sp=document.createElement('span'),b=document.createElement('b'),s=prefs.seq[id];
@@ -2720,8 +2778,8 @@ async function gh(path,opts){
   opts=opts||{};
   var ctl=new AbortController(),timer=setTimeout(function(){ctl.abort();},60000),r,body;
   try{
-    r=await fetch(GH+syncRepo+path,{method:opts.method||'GET',cache:'no-store',signal:ctl.signal,
-      headers:Object.assign({Authorization:'Bearer '+ghToken,Accept:opts.raw?'application/vnd.github.raw+json':'application/vnd.github+json'},opts.body?{'Content-Type':'application/json'}:{}),
+    r=await fetch(GH+(opts.repo||syncRepo)+path,{method:opts.method||'GET',cache:'no-store',signal:ctl.signal,
+      headers:Object.assign({Authorization:'Bearer '+(opts.token||ghToken),Accept:opts.raw?'application/vnd.github.raw+json':'application/vnd.github+json'},opts.body?{'Content-Type':'application/json'}:{}),
       body:opts.body?JSON.stringify(opts.body):undefined});
     body=await r.text();
   }catch(e){throw syncFail('GitHub ist nicht erreichbar. Der Abgleich läuft später weiter.',0);}
@@ -2872,6 +2930,221 @@ $('btnSyncOff').addEventListener('click',function(){
 window.addEventListener('online',function(){syncSoon(1000);});
 document.addEventListener('visibilitychange',function(){if(ghToken&&loadedStores===2)syncNow();});
 
+/* ---------- Stücke teilen über ein gemeinsames Gäste-Repository ----------
+   stuecke/<id>.json: {app,version,from,shared,piece}. Geteilt wird immer eine Kopie.
+   Der Token dafür ist ein anderer als beim Abgleich und steckt lesbar im Einladungslink.
+   Was von dort kommt, kann jeder mit dem Link geschrieben haben: nur über cleanShared lesen. */
+var SHARE_NAME='tastenweg-share',SHARE_DIR='/contents/stuecke',INVITE_MARK='#einladung=',SHARE_MAX=100;
+var share={repo:'',token:'',name:'',guest:false},shared=[],sharedCache={},sharedAt=0,sharedBusy=false,sharedDel=null,shareBusy={},shareNote={},invite=null;
+try{var sh0=JSON.parse(localStorage.getItem(SHARE_NAME)||'{}')||{};['repo','token','name'].forEach(function(k){if(typeof sh0[k]==='string')share[k]=sh0[k];});share.guest=!!sh0.guest;}catch(e){}
+function saveShare(){try{localStorage.setItem(SHARE_NAME,JSON.stringify(share));}catch(e){}}
+async function shGh(path,opts,cfg){
+  cfg=cfg||share;
+  if(!cfg.repo||!cfg.token)throw syncFail('Das Teilen ist nicht verbunden.',0);
+  try{return await gh(path,Object.assign({},opts,{repo:cfg.repo,token:cfg.token}));}
+  catch(e){
+    if(e.status===401)throw syncFail('Der Zugang zum Teilen ist abgelaufen oder gesperrt.',401);
+    if(e.status===0)throw syncFail('GitHub ist nicht erreichbar. Versuche es später nochmals.',0);
+    if(e.status===403)throw syncFail('Dem Token fehlt das Recht «Contents: Read and write» für das Gäste-Repository.',403);
+    if(e.status===404)throw syncFail('Das Gäste-Repository ist nicht erreichbar. Prüfe den Namen und ob der Token dafür gilt.',404);
+    throw e;
+  }
+}
+function num(v,lo,hi,def){return typeof v==='number'&&isFinite(v)?Math.min(hi,Math.max(lo,v)):def;}
+function shortText(v,len){return typeof v==='string'?v.replace(/[\u0000-\u001f]/g,' ').trim().slice(0,len):'';}
+/* Nur bekannte Felder in gültigen Grenzen übernehmen, sonst null */
+function cleanPiece(p){
+  if(!p||!Array.isArray(p.notes)||!p.notes.length||p.notes.length>20000)return null;
+  var HOUR=3600000,out={title:shortText(p.title,60)||'Ohne Titel',bpm:Math.round(num(p.bpm,20,300,80)),meter:p.meter===3?3:4,notes:[],pedal:[]};
+  for(var i=0;i<p.notes.length;i++){
+    var o=p.notes[i];
+    if(!o||!Number.isInteger(o.n)||o.n<21||o.n>108||!(o.t>=-HOUR&&o.t<=HOUR)||!(o.d>0&&o.d<=HOUR))return null;
+    var x={n:o.n,v:Math.round(num(o.v,1,127,70)),t:num(o.t,-HOUR,HOUR,0),d:num(o.d,1,HOUR,1)};
+    if(o.h==='r'||o.h==='l')x.h=o.h;
+    if(o.fix)x.fix=1;
+    out.notes.push(x);
+  }
+  if(Array.isArray(p.pedal))p.pedal.slice(0,20000).forEach(function(q){if(q&&typeof q.t==='number'&&isFinite(q.t))out.pedal.push({t:num(q.t,-HOUR,HOUR,0),v:Math.round(num(q.v,0,127,0))});});
+  if(p.grid===1||p.grid===2)out.grid=p.grid;
+  if(Number.isInteger(p.split)&&p.split>=48&&p.split<=72)out.split=p.split;
+  if(hasLyr(p)){
+    var syl=p.lyrics.syl.slice(0,5000).map(function(y){
+      var z={s:shortText(y&&y.s,40)};
+      if(y&&typeof y.t==='number'&&isFinite(y.t))z.t=num(y.t,-HOUR,HOUR,0);
+      if(y&&y.br)z.br=1;
+      return z;
+    }).filter(function(z){return z.s;});
+    if(syl.length)out.lyrics={mode:p.lyrics.mode===4||p.lyrics.mode===2?p.lyrics.mode:0,syl:syl};
+  }
+  return out;
+}
+function cleanShared(id,sha,text){
+  var o;try{o=JSON.parse(text);}catch(e){return null;}
+  var p=o&&o.app==='tastenweg-teilen'?cleanPiece(o.piece):null;
+  return p&&{id:id,sha:sha,from:shortText(o.from,30)||'Gast',shared:num(o.shared,0,8e15,id),piece:p};
+}
+function sharedOf(id){return shared.filter(function(x){return x.id===id;})[0];}
+function setSharedMsg(kind,text){var el=$('sharedMsg');el.className='msg '+kind;el.textContent=text;}
+async function listShared(cfg){
+  try{return await shGh(SHARE_DIR,null,cfg);}
+  catch(e){if(e.status!==404)throw e;await shGh('',null,cfg);return [];} /* Ordner fehlt noch, solange nichts geteilt ist */
+}
+async function loadShared(){
+  if(sharedBusy||!share.token)return;
+  var token=share.token;
+  sharedBusy=true;setSharedMsg('','Lade geteilte Stücke …');
+  try{
+    var files=(await listShared()).filter(function(f){return f.type==='file'&&/^\d{1,16}\.json$/.test(f.name)&&f.size<1000000;})
+      .map(function(f){return {id:+f.name.slice(0,-5),sha:f.sha};}).sort(function(a,b){return b.id-a.id;}).slice(0,SHARE_MAX),out=[];
+    for(var i=0;i<files.length;i+=6){
+      out=out.concat(await Promise.all(files.slice(i,i+6).map(async function(f){
+        if(!(f.sha in sharedCache))sharedCache[f.sha]=await shGh('/git/blobs/'+f.sha,{raw:true});
+        return cleanShared(f.id,f.sha,sharedCache[f.sha]);
+      })));
+    }
+    if(token===share.token){shared=out.filter(Boolean).sort(function(a,b){return b.shared-a.shared;});sharedAt=Date.now();setSharedMsg('','');}
+  }catch(e){if(token===share.token)setSharedMsg('err',e.message);}
+  sharedBusy=false;
+  if(libOpen&&renaming===null)renderLib();else if(libOpen)renderShared();
+}
+function textB64(t){var u=new TextEncoder().encode(t),s='';for(var i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s);}
+async function shaOf(path){var f=(await listShared()).filter(function(x){return x.name===path;})[0];return f&&f.sha;}
+async function shareRec(r){
+  if(shareBusy[r.id])return;
+  var piece=cleanPiece(r);
+  if(!piece){shareNote[r.id]={kind:'err',text:'Dieses Stück lässt sich nicht teilen.'};renderLib();return;}
+  shareBusy[r.id]=true;delete shareNote[r.id];renderLib();
+  try{
+    var name=r.id+'.json',text=fileText({app:'tastenweg-teilen',version:1,from:share.name||'Gast',shared:Date.now(),piece:piece}),res;
+    for(var i=0;;i++){
+      var body={message:'Stück geteilt',content:textB64(text)},sha=await shaOf(name);
+      if(sha)body.sha=sha;
+      try{res=await shGh(SHARE_DIR+'/'+name,{method:'PUT',body:body});break;}
+      catch(e){if((e.status===409||e.status===422)&&i<2)continue;throw e;}
+    }
+    sharedCache[res.content.sha]=text;
+    shared=[cleanShared(r.id,res.content.sha,text)].concat(shared.filter(function(x){return x.id!==r.id;}));
+    shareNote[r.id]={kind:'ok',text:'Geteilt. Spätere Änderungen gibst du mit «Erneut teilen» weiter.'};
+  }catch(e){shareNote[r.id]={kind:'err',text:e.message};}
+  delete shareBusy[r.id];if(libOpen)renderLib();
+}
+async function unshare(x){
+  sharedDel=null;setSharedMsg('','Entferne …');
+  try{
+    var sha=await shaOf(x.id+'.json');
+    if(sha)await shGh(SHARE_DIR+'/'+x.id+'.json',{method:'DELETE',body:{message:'Stück entfernt',sha:sha}});
+    shared=shared.filter(function(y){return y.id!==x.id;});delete shareNote[x.id];setSharedMsg('ok','«'+x.piece.title+'» wird nicht mehr geteilt.');
+  }catch(e){setSharedMsg('err',e.message);}
+  if(libOpen)renderLib();
+}
+function takeShared(x){
+  var c=plainCopy(x.piece,x.piece.title);c.from=x.from;c.shareId=x.id;c.shareSha=x.sha;
+  putRecording(c);selId='r'+c.id;query=[];renderLib();
+}
+function renderShared(){
+  var sec=$('libSharedSec'),box=$('libShared');sec.hidden=!share.token||!!mergeFrom||query.length>0;
+  if(sec.hidden)return;
+  $('libSharedHead').textContent='Geteilte Stücke ('+shared.length+')';box.textContent='';
+  shared.forEach(function(x){
+    var it=document.createElement('div');it.className='item';it.id='shared-'+x.id;
+    var mine=recordings.some(function(r){return r.id===x.id;}),took=recordings.filter(function(r){return r.shareId===x.id;}),same=took.filter(function(r){return r.shareSha===x.sha;})[0];
+    var b=document.createElement('button');b.type='button';b.className='open';
+    var t=document.createElement('b');t.textContent=x.piece.title;
+    var s=document.createElement('small'),bd=document.createElement('span');bd.className='badge';bd.textContent=mine?'Von dir':'Von '+x.from;
+    s.appendChild(bd);s.appendChild(document.createTextNode(new Date(x.shared).toLocaleDateString('de-CH')+' · '+x.piece.bpm+' BPM · '+x.piece.notes.length+' Töne'));
+    b.appendChild(t);b.appendChild(s);
+    var own=mine?recordings.filter(function(r){return r.id===x.id;})[0]:same;
+    b.addEventListener('click',function(){if(own){closeLib();openRec(own);}else takeShared(x);});
+    it.appendChild(b);
+    var acts=document.createElement('div');acts.className='item-acts';
+    function btn(text,fn,cls){var y=document.createElement('button');y.type='button';y.textContent=text;if(cls)y.className=cls;y.addEventListener('click',fn);acts.appendChild(y);return y;}
+    if(!mine){
+      if(same)btn('Übernommen',function(){}).disabled=true;
+      else btn(took.length?'Neue Fassung übernehmen':'Übernehmen',function(){takeShared(x);});
+    }
+    if(sharedDel===x.id)btn('Wirklich entfernen',function(){unshare(x);},'danger');
+    else btn(mine?'Nicht mehr teilen':'Entfernen',function(){sharedDel=x.id;renderShared();});
+    it.appendChild(acts);box.appendChild(it);
+  });
+  if(!shared.length&&!sharedBusy&&sharedAt){var p=document.createElement('p');p.className='lib-empty';p.textContent='Noch nichts geteilt. Tippe bei einem deiner Stücke auf «Teilen».';box.appendChild(p);}
+}
+$('btnSharedLoad').addEventListener('click',loadShared);
+function setShareMsg(kind,text){var el=$('shareMsg');el.className='msg '+kind;el.textContent=text;}
+function showShare(){
+  var on=!!share.token;
+  $('shareOn').hidden=!on;$('optShareName').value=share.name;
+  $('optShareRepo').value=share.repo;$('optShareToken').value='';$('optShareToken').placeholder=on?'Token ist gespeichert':'github_pat_…';
+  $('btnInvite').hidden=$('inviteNote').hidden=$('shareSetup').hidden=share.guest&&on;$('shareSetup').open=!on;
+  setShareMsg('',on?'Verbunden. Teilen und übernehmen kannst du in der Bibliothek.':'Noch nicht verbunden.');paintStates();
+}
+/* Gibt eine Fehlermeldung zurück oder '' */
+async function connectShare(repo,token,name,guest){
+  repo=String(repo||'').trim().replace(/^https:\/\/github\.com\//,'').replace(/(\.git)?\/*$/,'');
+  if(!/^[\w.-]+\/[\w.-]+$/.test(repo))return 'Trage das Gäste-Repository als konto/repository ein.';
+  if(!/^[\w-]+$/.test(token||''))return 'Füge zuerst den Token für das Gäste-Repository ein.';
+  if(syncRepo&&repo.toLowerCase()===syncRepo.toLowerCase())return 'Das ist dein privates Daten-Repository. Nimm zum Teilen ein eigenes.';
+  if(token===ghToken)return 'Das ist der Token für deine privaten Daten. Erstelle zum Teilen einen eigenen.';
+  var cfg={repo:repo,token:token};
+  try{
+    var info=await shGh('',null,cfg);
+    if(!info.private)return 'Dieses Repository ist öffentlich. Nimm ein privates.';
+    if(syncRepo){
+      /* Der Token geht an Gäste. Er darf die privaten Daten nicht erreichen. */
+      var reach=true;
+      try{await shGh('',null,{repo:syncRepo,token:token});}catch(e){if(e.status!==404&&e.status!==403)throw e;reach=false;}
+      if(reach)return 'Dieser Token hat auch Zugriff auf dein privates Daten-Repository. Erstelle einen, der nur für das Gäste-Repository gilt.';
+    }
+  }catch(e){return e.message;}
+  share={repo:repo,token:token,name:shortText(name,30)||share.name,guest:!!guest};saveShare();
+  shared=[];sharedCache={};sharedAt=0;showShare();
+  return '';
+}
+$('btnShareOn').addEventListener('click',async function(){
+  this.disabled=true;setShareMsg('','Prüfe die Verbindung …');
+  var err=await connectShare($('optShareRepo').value,$('optShareToken').value.trim()||share.token,share.name,false);
+  this.disabled=false;
+  if(err)setShareMsg('err',err);
+});
+$('optShareName').addEventListener('change',function(){share.name=shortText(this.value,30);saveShare();});
+$('btnShareOff').addEventListener('click',function(){
+  share={repo:share.repo,token:'',name:share.name,guest:false};saveShare();shared=[];sharedCache={};sharedAt=0;showShare();
+  setShareMsg('ok','Getrennt. Der Einladungslink gilt weiter, bis der Token abläuft oder bei GitHub gelöscht ist.');
+});
+function inviteUrl(){return location.origin+location.pathname+INVITE_MARK+toB64(new TextEncoder().encode(JSON.stringify({r:share.repo,t:share.token})));}
+$('btnInvite').addEventListener('click',async function(){
+  var url=inviteUrl();
+  if(navigator.share){
+    try{await navigator.share({title:'Tastenweg',text:'Spiel mir ein Stück ein:',url:url});return;}
+    catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  try{await navigator.clipboard.writeText(url);setShareMsg('ok','Der Einladungslink ist kopiert.');}
+  catch(e){setShareMsg('err','Der Link liess sich nicht kopieren.');}
+});
+function closeJoin(){invite=null;$('join').hidden=true;}
+function takeInvite(){
+  if(location.hash.indexOf(INVITE_MARK)!==0)return false;
+  var d;try{d=JSON.parse(new TextDecoder().decode(fromB64(location.hash.slice(INVITE_MARK.length))));}catch(e){d=null;}
+  history.replaceState(null,'',location.pathname+location.search);
+  invite=d&&typeof d.r==='string'&&typeof d.t==='string'?d:null;
+  $('join').hidden=false;$('joinForm').hidden=false;$('joinDone').hidden=true;$('joinName').value=share.name;$('btnJoinClose').textContent='Abbrechen';
+  $('btnJoin').disabled=!invite;
+  $('joinMsg').className='msg'+(invite?'':' err');$('joinMsg').textContent=invite?'':'Der Einladungslink ist unvollständig. Lass ihn dir nochmals schicken.';
+  return true;
+}
+$('joinForm').addEventListener('submit',async function(e){
+  e.preventDefault();
+  var d=invite;if(!d)return;
+  $('btnJoin').disabled=true;$('joinMsg').className='msg';$('joinMsg').textContent='Verbinde …';
+  /* Wer schon selbst verbunden ist, behält seine Rechte zum Einladen */
+  var err=await connectShare(d.r,d.t,$('joinName').value,!(share.token===d.t&&!share.guest));
+  if(invite!==d)return;
+  $('btnJoin').disabled=false;$('joinMsg').textContent='';
+  if(err){$('joinMsg').className='msg err';$('joinMsg').textContent=err;return;}
+  invite=null;$('joinForm').hidden=true;$('joinDone').hidden=false;$('btnJoinClose').textContent='Schliessen';
+});
+$('btnJoinClose').addEventListener('click',closeJoin);
+$('btnJoinLib').addEventListener('click',function(){closeJoin();openLib();});
+
 /* ---------- Verbindung per QR-Code auf ein anderes Gerät übertragen ----------
    Der QR-Code entsteht hier im Browser. Er enthält Repository, Token und API-Schlüssel nur
    verschlüsselt, der Code zum Entschlüsseln steht daneben und wird auf dem Handy eingetippt.
@@ -2925,6 +3198,7 @@ $('btnKeyQr').addEventListener('click',function(){if(apiKey)showQr(this,{k:apiKe
 function setScanMsg(kind,text){var el=$('scanMsg');el.className='msg '+kind;el.textContent=text;}
 function setLinkMsg(kind,text){var el=$('linkMsg');el.className='msg '+kind;el.textContent=text;}
 function takeLink(){
+  if(takeInvite())return;
   if(location.hash.indexOf(LINK_MARK)!==0)return;
   var data=location.hash.slice(LINK_MARK.length);
   history.replaceState(null,'',location.pathname+location.search);
@@ -3722,7 +3996,7 @@ function syncNav(){
 if(window.ResizeObserver)new ResizeObserver(syncNav).observe($('topbar'));
 document.addEventListener('fullscreenchange',syncNav);
 window.addEventListener('resize',syncNav);
-function srcLabel(r){return r.source==='claude'?'Von Claude':r.source==='mikrofon'?'Mikrofonaufnahme':'Eigene Aufnahme';}
+function srcLabel(r){return r.from?'Von '+r.from:r.source==='claude'?'Von Claude':r.source==='mikrofon'?'Mikrofonaufnahme':'Eigene Aufnahme';}
 function pieceSub(){
   if(!isRec())return 'Übungsstück · '+lesson.hand;
   var r=lesson.rec;return srcLabel(r)+' · '+r.bpm+' BPM';
@@ -3748,7 +4022,7 @@ $('btnRecDiscard').addEventListener('click',function(){
 $('btnRecKeep').addEventListener('click',function(){
   if(!isRec())return;
   freshRec=null;paintPieceBar();
-  say('right',lesson.title+' gespeichert','Du findest sie in der Bibliothek unter «Meine Stücke».');
+  say('right',lesson.title+' gespeichert','Du findest sie in der Bibliothek unter «Meine Stücke».'+(share.token?' Dort kannst du sie auch teilen.':''));
 });
 
 /* ---------- Projekte ---------- */
